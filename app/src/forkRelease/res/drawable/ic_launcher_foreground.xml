@@ -1,0 +1,144 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle aura behind anime kitsune -->
+    <path
+        android:fillColor="#1A0EA5E9"
+        android:pathData="M54,54m-35,0a35,35 0,1 1,70 0a35,35 0,1 1,-70 0" />
+
+    <!-- Left & Right Fox Ears -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:strokeColor="#1E293B"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M31,45 L25,22 L45,34 Z" />
+    <path
+        android:fillColor="#F8FAFC"
+        android:strokeColor="#1E293B"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M77,45 L83,22 L63,34 Z" />
+
+    <!-- Inner Ears (Ice Cyan) -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M32,41 L28.5,27 L41,35 Z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M76,41 L79.5,27 L67,35 Z" />
+
+    <!-- Anime Fox Head & Cheek Fluff -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:strokeColor="#1E293B"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M54,31 C65,31 74,37 77,46 L81,51 L76,55 L79,60 C74,68 64,73 54,73 C44,73 34,68 29,60 L32,55 L27,51 L31,46 C34,37 43,31 54,31 Z" />
+
+    <!-- Cel-shading shadow -->
+    <path
+        android:fillColor="#A6BAE6FD"
+        android:pathData="M76,55 L79,60 C74,68 64,73 54,73 C46,73 38,70 33,64 C42,69 62,69 73,58 Z" />
+
+    <!-- Cute top hair tuft -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:strokeColor="#1E293B"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round"
+        android:pathData="M49,32 Q54,25 59,32 Q55,36 54,37 Q52,35 49,32 Z" />
+
+    <!-- Kitsune forehead marks -->
+    <path
+        android:fillColor="#0EA5E9"
+        android:pathData="M38,41 Q42,38 45,42 Q41,42 38,41 Z" />
+    <path
+        android:fillColor="#0EA5E9"
+        android:pathData="M70,41 Q66,38 63,42 Q67,42 70,41 Z" />
+
+    <!-- Left Anime Eye -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M42,51m-4.4,0a4.4,5.4 0,1 1,8.8 0a4.4,5.4 0,1 1,-8.8 0" />
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M38.2,52.2 A4.2,4.2 0 0,0 45.8,52.2 A4.2,2.5 0 0,1 38.2,52.2 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#0F172A"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M36.2,49.2 Q42,43.2 47.8,49.0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40.5,49.0m-1.7,0a1.7,1.7 0,1 1,3.4 0a1.7,1.7 0,1 1,-3.4 0" />
+    <path
+        android:fillColor="#E0F2FE"
+        android:pathData="M43.8,53.4m-0.8,0a0.8,0.8 0,1 1,1.6 0a0.8,0.8 0,1 1,-1.6 0" />
+
+    <!-- Right Anime Eye -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M66,51m-4.4,0a4.4,5.4 0,1 1,8.8 0a4.4,5.4 0,1 1,-8.8 0" />
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M62.2,52.2 A4.2,4.2 0 0,0 69.8,52.2 A4.2,2.5 0 0,1 62.2,52.2 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#0F172A"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M60.2,49.0 Q66,43.2 71.8,49.2" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M64.5,49.0m-1.7,0a1.7,1.7 0,1 1,3.4 0a1.7,1.7 0,1 1,-3.4 0" />
+    <path
+        android:fillColor="#E0F2FE"
+        android:pathData="M67.8,53.4m-0.8,0a0.8,0.8 0,1 1,1.6 0a0.8,0.8 0,1 1,-1.6 0" />
+
+    <!-- Subtle Anime Blush -->
+    <path
+        android:fillColor="#73F472B6"
+        android:pathData="M35.5,57.5m-3.0,0a3.0,1.4 0,1 1,6.0 0a3.0,1.4 0,1 1,-6.0 0" />
+    <path
+        android:fillColor="#73F472B6"
+        android:pathData="M72.5,57.5m-3.0,0a3.0,1.4 0,1 1,6.0 0a3.0,1.4 0,1 1,-6.0 0" />
+
+    <!-- Cute Nose & Smile -->
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M52.3,57.5 L55.7,57.5 L54,59.5 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1E293B"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M50.2,61.5 Q52.1,63.5 54,61.2 Q55.9,63.5 57.8,61.5" />
+
+    <!-- Teal Scarf & Vault Lock Crest -->
+    <path
+        android:fillColor="#0D9488"
+        android:strokeColor="#1E293B"
+        android:strokeWidth="2.0"
+        android:strokeLineJoin="round"
+        android:pathData="M37,70 Q54,76 71,70 L68,79 Q54,84 40,79 Z" />
+    <path
+        android:fillColor="#F8FAFC"
+        android:strokeColor="#0F172A"
+        android:strokeWidth="1.4"
+        android:pathData="M51.5,74.5 L56.5,74.5 A2,2 0 0,1 58.5,76.5 L58.5,80.0 A2,2 0 0,1 56.5,82.0 L51.5,82.0 A2,2 0 0,1 49.5,80.0 L49.5,76.5 A2,2 0 0,1 51.5,74.5 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F8FAFC"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M51.8,74.5 L51.8,72.5 A2.2,2.2 0 0,1 56.2,72.5 L56.2,74.5" />
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M54,78.2m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0" />
+</vector>
