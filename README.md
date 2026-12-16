@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026%2B)-green.svg" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Engine-GeckoView%20162-orange.svg" alt="GeckoView 162" />
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%2B%20Material%203-purple.svg" alt="Jetpack Compose" />
+  <a href="https://t.me/lets_time_passs"><img src="https://img.shields.io/badge/Telegram-Support-26A5E4.svg?logo=telegram&logoColor=white" alt="Telegram Support" /></a>
 </p>
 
 ---
@@ -88,6 +89,15 @@ The output APK will be generated under `gradle/build/app/outputs/apk/forkRelease
 | `app/.../settings/downloads/DownloadLocationManager.kt` | Defaults browser downloads to Private Vault storage |
 | `app/.../vault/OmniVaultActivity.kt` | Jetpack Compose Omni-style Private Vault UI (grid/list, thumbnails, filters, import, Save to Gallery, picker mode) |
 | `app/.../downloads/listscreen/*` | Integrates Private Vault header card, **+ Add Files**, **Save to Gallery**, and **Open in Browser Tab** into Iceraven Downloads |
+
+---
+
+## Support & Community
+
+Need help, want to report a bug, or share feedback? Join our Telegram support group:
+
+- **Telegram Support:** [t.me/lets_time_passs](https://t.me/lets_time_passs)
+- **GitHub Issues:** [Kitsune-Vault Issues](https://github.com/Yogesh-Champ/Kitsune-Vault/issues)
 
 ---
 
