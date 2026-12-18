@@ -31,4 +31,5 @@ data class Tab(
     val isMediaActive: Boolean = false,
     val lastAccess: Long = 0L,
     val tabGroupId: String? = null,
+    val contextId: String? = null,
 )

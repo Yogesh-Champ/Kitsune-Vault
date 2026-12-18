@@ -14,6 +14,9 @@ interface TabsTrayFabInteractor {
     /** Invoked when the fab is clicked in [Page.PrivateTabs]. */
     fun onPrivateTabsFabClicked()
 
+    /** Invoked when the fab is clicked in [Page.HiddenTabs]. */
+    fun onHiddenTabsFabClicked() {}
+
     /** Invoked when the fab is clicked in [Page.SyncedTabs]. */
     fun onSyncedTabsFabClicked()
 }

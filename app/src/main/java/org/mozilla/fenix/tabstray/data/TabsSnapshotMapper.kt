@@ -7,6 +7,7 @@ package org.mozilla.fenix.tabstray.data
 import mozilla.components.feature.tabdata.coordinator.data.Tab
 import mozilla.components.feature.tabdata.coordinator.data.TabGroup
 import mozilla.components.feature.tabdata.coordinator.data.TabsSnapshot
+import mozilla.components.support.utils.HiddenSpaceStorage
 
 /** A tab group while the display models are being constructed. */
 private class MutableTabGroup(val metaData: TabGroup) {
@@ -32,7 +33,8 @@ fun TabsSnapshot.toTabStorageUpdate(): TabStorageUpdate {
     var normalTabCount = 0
     var selectedNormalItemIndex = 0
 
-    normalTabs.forEach { tab ->
+    val (hiddenTabModels, cleanNormalTabs) = normalTabs.partition { HiddenSpaceStorage.isHiddenContext(it.contextId) }
+    cleanNormalTabs.forEach { tab ->
         val displayTab = tab.toDisplayTab(selectedTabId = selectedTab?.id)
         val assignedGroup = tabGroups[tab.tabGroupId]
 
@@ -63,6 +65,7 @@ fun TabsSnapshot.toTabStorageUpdate(): TabStorageUpdate {
     }
 
     val displayPrivateTabs = privateTabs.map { it.toDisplayTab(selectedTabId = selectedTab?.id) }
+    val displayHiddenTabs = hiddenTabModels.map { it.toDisplayTab(selectedTabId = selectedTab?.id) }
     val (displayTabGroups, displayNormalItems) = generateDisplayModels(normalItems = normalItems, tabGroups = tabGroups)
 
     return TabStorageUpdate(
@@ -74,6 +77,8 @@ fun TabsSnapshot.toTabStorageUpdate(): TabStorageUpdate {
         privateTabs = displayPrivateTabs,
         selectedPrivateItemIndex = displayPrivateTabs.indexOfFirst { it.isFocused }.coerceAtLeast(0),
         tabGroups = displayTabGroups,
+        hiddenTabs = displayHiddenTabs,
+        selectedHiddenItemIndex = displayHiddenTabs.indexOfFirst { it.isFocused }.coerceAtLeast(0),
     )
 }
 

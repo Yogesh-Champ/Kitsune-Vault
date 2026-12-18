@@ -26,6 +26,9 @@ import org.mozilla.fenix.components.toolbar.ToolbarPosition.BOTTOM
 import org.mozilla.fenix.components.toolbar.ToolbarPosition.TOP
 import org.mozilla.fenix.ext.getRectWithScreenLocation
 import org.mozilla.fenix.ext.nav
+import mozilla.components.browser.state.selector.selectedTab
+import mozilla.components.support.utils.HiddenSpaceStorage
+import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.tabstray.redux.state.Page
 
 private const val TOOLBAR_HEIGHT_MAXIMUM_SWIPE_FACTOR = 0.8f
@@ -97,9 +100,13 @@ class ToolbarVerticalGesturesHandler(
                 navController.currentDestination?.id,
                 NavGraphDirections.actionGlobalTabManagementFragment(
                     page =
-                        when (appStore.state.mode) {
-                            Normal -> Page.NormalTabs
-                            Private -> Page.PrivateTabs
+                        if (HiddenSpaceStorage.isHiddenContext(navController.context.components.core.store.state.selectedTab?.contextId)) {
+                            Page.HiddenTabs
+                        } else {
+                            when (appStore.state.mode) {
+                                Normal -> Page.NormalTabs
+                                Private -> Page.PrivateTabs
+                            }
                         }
                 ),
             )

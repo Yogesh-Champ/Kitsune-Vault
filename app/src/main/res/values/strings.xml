@@ -4411,5 +4411,21 @@
     <!-- Content description for the reader view button Reader view facilitates readability and has a Listen to Page feature. Button icon is a document with headphones, and is displayed next to the page URL when the feature is available. -->
     <string name="browser_menu_read_or_listen">Reader view, read or listen to page</string>
     <string name="preference_mask_device_identity_title">Hide phone model &amp; fingerprint</string>
-    <string name="preference_mask_device_identity_summary">Masks phone model, GPU, screen size, timezone, battery, sensors, and browser fingerprint from websites</string>
+    <string name="preference_mask_device_identity_summary">Masks WebRTC local IP, battery, motion sensors, and baseline fingerprint from websites</string>
+    <string name="tabs_header_hidden_tabs_title">Hidden Space</string>
+    <string name="add_hidden_tab">Add hidden tab</string>
+    <string name="hidden_space_locked_title">Hidden Space is locked</string>
+    <string name="hidden_space_locked_subtitle">Your hidden tabs, logins, and saved history stay completely separate from your normal browser. Unlock with fingerprint or device PIN.</string>
+    <string name="hidden_space_unlock_button">Unlock Hidden Space</string>
+    <string name="hidden_space_empty_title">Your second private browser</string>
+    <string name="hidden_space_empty_subtitle">Tabs, logins, and history opened here stay saved inside Hidden Space and never show up in your normal browser.</string>
+    <string name="hidden_space_history_button">History (%1$d)</string>
+    <string name="hidden_space_clear_history_button">Clear History</string>
+    <string name="hidden_space_lock_button">Lock</string>
+    <string name="hidden_space_history_title">Hidden History</string>
+    <string name="hidden_space_history_empty">No saved hidden history yet.</string>
+    <string name="hidden_space_clear_dialog_title">Clear Hidden Space data?</string>
+    <string name="hidden_space_clear_dialog_message">Only Hidden Space browsing data is cleared. Your normal browser history and tabs will not be touched.</string>
+    <string name="hidden_space_clear_history_only">Clear History Only</string>
+    <string name="hidden_space_clear_all">Clear History &amp; Close Tabs</string>
 </resources>

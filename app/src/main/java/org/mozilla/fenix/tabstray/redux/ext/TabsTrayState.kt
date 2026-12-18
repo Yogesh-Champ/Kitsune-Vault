@@ -26,6 +26,11 @@ internal fun TabsTrayState.withStorageUpdate(storageUpdate: TabStorageUpdate) =
                 tabs = storageUpdate.privateTabs,
                 selectedItemIndex = storageUpdate.selectedPrivateItemIndex,
             ),
+        hiddenBrowsing =
+            hiddenBrowsing.copy(
+                tabs = storageUpdate.hiddenTabs,
+                selectedItemIndex = storageUpdate.selectedHiddenItemIndex,
+            ),
         tabGroupState = tabGroupState.copy(groups = storageUpdate.tabGroups),
         hasTabDataLoaded = true,
     )

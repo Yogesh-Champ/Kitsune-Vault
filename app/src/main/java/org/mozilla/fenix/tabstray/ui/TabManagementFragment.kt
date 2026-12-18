@@ -60,7 +60,10 @@ import mozilla.components.feature.accounts.push.CloseTabsUseCases
 import mozilla.components.feature.downloads.ui.DownloadCancelDialogFragment
 import mozilla.components.feature.tabdata.coordinator.data.TabsSnapshot
 import mozilla.components.lib.state.helpers.StoreProvider.Companion.storeProvider
+import android.app.Activity
+import androidx.activity.result.contract.ActivityResultContracts
 import mozilla.components.support.base.feature.ViewBoundFeatureWrapper
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.support.ktx.android.view.setNavigationBarTheme
 import mozilla.components.support.ktx.android.view.setStatusBarTheme
 import mozilla.components.support.utils.ext.pixelSizeFor
@@ -146,6 +149,13 @@ class TabManagementFragment : Fragment() {
     @VisibleForTesting
     internal var verificationResultLauncher: ActivityResultLauncher<Intent> =
         registerForVerification(onVerified = ::openPrivateTabsPage)
+
+    private var hiddenVerificationLauncher: ActivityResultLauncher<Intent> =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                unlockHiddenSpace()
+            }
+        }
 
     @VisibleForTesting internal lateinit var tabsTrayStore: TabsTrayStore
 
@@ -624,8 +634,13 @@ class TabManagementFragment : Fragment() {
             onTabGroupOnboardingShown = { tabsTrayStore.dispatch(TabGroupAction.OnboardingShown) },
             onOpenNewNormalTabClicked = tabManagerInteractor::onNormalTabsFabClicked,
             onOpenNewPrivateTabClicked = tabManagerInteractor::onPrivateTabsFabClicked,
+            onOpenNewHiddenTabClicked = tabManagerInteractor::onHiddenTabsFabClicked,
             onSyncedTabsFabClicked = tabManagerInteractor::onSyncedTabsFabClicked,
             onUnlockPbmClick = { verifyUser(fallbackVerification = verificationResultLauncher) },
+            onUnlockHiddenClick = ::promptUnlockHiddenSpace,
+            onLockHiddenClick = { tabManagerController.handleLockHiddenSpace() },
+            onOpenHiddenUrlClick = { url -> tabManagerController.handleOpenHiddenUrl(url) },
+            onClearHiddenDataClick = { closeTabs -> tabManagerController.handleClearHiddenData(closeTabs) },
             onShareTabGroupClick = { group ->
                 handleShareTabGroupClick(group = group, dotColor = tabGroupDotColors.getValue(group.theme))
             },
@@ -651,13 +666,40 @@ class TabManagementFragment : Fragment() {
     }
 
     private fun handleDeleteAllTabs() {
-        if (tabsTrayStore.state.selectedPage == Page.NormalTabs) {
-            tabsTrayStore.dispatch(TabsTrayAction.CloseAllNormalTabs)
-        } else if (tabsTrayStore.state.selectedPage == Page.PrivateTabs) {
-            tabsTrayStore.dispatch(TabsTrayAction.CloseAllPrivateTabs)
+        when (tabsTrayStore.state.selectedPage) {
+            Page.NormalTabs -> {
+                tabsTrayStore.dispatch(TabsTrayAction.CloseAllNormalTabs)
+                tabManagerController.onCloseAllTabsClicked(private = false)
+            }
+            Page.PrivateTabs -> {
+                tabsTrayStore.dispatch(TabsTrayAction.CloseAllPrivateTabs)
+                tabManagerController.onCloseAllTabsClicked(private = true)
+            }
+            Page.HiddenTabs -> {
+                tabManagerController.handleClearHiddenData(closeTabs = true)
+            }
+            else -> {}
         }
+    }
 
-        tabManagerController.onCloseAllTabsClicked(private = tabsTrayStore.state.selectedPage == Page.PrivateTabs)
+    private fun unlockHiddenSpace() {
+        HiddenSpaceStorage.unlock()
+        tabsTrayStore.dispatch(TabsTrayAction.UpdateHiddenLockStatus(true))
+    }
+
+    private fun promptUnlockHiddenSpace() {
+        val biometricManager = BiometricManager.from(requireContext())
+        if (!biometricManager.isDeviceLockCapable()) {
+            unlockHiddenSpace()
+            return
+        }
+        DefaultBiometricUtils.bindBiometricsCredentialsPromptOrShowWarning(
+            titleRes = R.string.hidden_space_unlock_button,
+            view = requireView(),
+            onShowPinVerification = { intent -> hiddenVerificationLauncher.launch(intent) },
+            onAuthSuccess = { unlockHiddenSpace() },
+            onAuthFailure = {},
+        )
     }
 
     private fun setupStore(): TabsTrayStore {
@@ -711,7 +753,7 @@ class TabManagementFragment : Fragment() {
         val tabStorageUpdate = tabsSnapshot.toTabStorageUpdate()
         val baseState =
             TabsTrayState(
-                selectedPage = args.page,
+                selectedPage = if (args.page == Page.HiddenTabs && !HiddenSpaceStorage.isUnlocked) Page.NormalTabs else args.page,
                 mode = if (args.enterMultiselect) TabsTrayState.Mode.Select(emptySet()) else TabsTrayState.Mode.Normal,
                 inactiveTabs =
                     TabsTrayState.InactiveTabsState(

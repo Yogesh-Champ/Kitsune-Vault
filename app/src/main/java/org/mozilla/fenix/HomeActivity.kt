@@ -61,7 +61,9 @@ import mozilla.components.browser.state.action.WebExtensionAction
 import mozilla.components.browser.state.search.SearchAccessPoint
 import mozilla.components.browser.state.search.SearchEngine
 import mozilla.components.browser.state.selector.getNormalOrPrivateTabs
+import mozilla.components.browser.state.selector.normalTabs
 import mozilla.components.browser.state.selector.selectedTab
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.browser.state.state.ActiveOptionsPage
 import mozilla.components.browser.state.state.WebExtensionState
 import mozilla.components.concept.engine.EngineSession
@@ -927,6 +929,9 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
 
         super.onStart()
 
+        HiddenSpaceStorage.onAppForegrounded()
+        ensureNormalBrowserWhenHiddenLocked()
+
         // Diagnostic breadcrumb for "Display already aquired" crash:
         // https://github.com/mozilla-mobile/android-components/issues/7960
         breadcrumb(message = "onStart()")
@@ -947,11 +952,38 @@ open class HomeActivity : LocaleAwareAppCompatActivity(), NavHostActivity, Crash
         ) // DO NOT MOVE ANYTHING BELOW THIS addMarker CALL.
     }
 
+
+    private fun ensureNormalBrowserWhenHiddenLocked() {
+        val currentTab = components.core.store.state.selectedTab
+        HiddenSpaceStorage.isActiveInForeground =
+            HiddenSpaceStorage.isUnlocked && HiddenSpaceStorage.isHiddenContext(currentTab?.contextId)
+        if (HiddenSpaceStorage.isUnlocked) return
+        val store = components.core.store
+        val currentSelected = store.state.selectedTab ?: return
+        if (HiddenSpaceStorage.isHiddenContext(currentSelected.contextId)) {
+            browsingModeManager.mode = BrowsingMode.Normal
+            val fallbackNormal = store.state.normalTabs.maxByOrNull { it.lastAccess }
+            if (fallbackNormal != null) {
+                components.useCases.tabsUseCases.selectTab(fallbackNormal.id)
+            } else {
+                components.useCases.fenixBrowserUseCases.addNewHomepageTab(
+                    private = false,
+                    startLoading = false,
+                    selectTab = true,
+                )
+            }
+        }
+    }
+
     final override fun onStop() {
         // DO NOT MOVE ANYTHING ABOVE THIS getProfilerTime CALL.
         val startTimeProfiler = components.core.engine.profiler?.getProfilerTime()
 
         super.onStop()
+
+        if (!isChangingConfigurations) {
+            HiddenSpaceStorage.onAppBackgrounded()
+        }
 
         // Diagnostic breadcrumb for "Display already aquired" crash:
         // https://github.com/mozilla-mobile/android-components/issues/7960

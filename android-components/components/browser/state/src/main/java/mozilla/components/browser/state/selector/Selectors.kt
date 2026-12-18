@@ -10,6 +10,7 @@ import mozilla.components.browser.state.state.BrowserState
 import mozilla.components.browser.state.state.CustomTabSessionState
 import mozilla.components.browser.state.state.SessionState
 import mozilla.components.browser.state.state.TabSessionState
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.browser.state.state.extension.PendingExtensionUpdate
 import mozilla.components.concept.engine.EngineSession
 import mozilla.components.support.base.log.logger.Logger
@@ -158,8 +159,16 @@ fun BrowserState.findNormalOrPrivateTabByUrlIgnoringFragment(
  * @param private If true, all private tabs will be returned. If false, all normal tabs will be returned.
  */
 fun BrowserState.getNormalOrPrivateTabs(private: Boolean): List<TabSessionState> {
-    return tabs.filter { it.content.private == private }
+    return if (private) {
+        tabs.filter { it.content.private }
+    } else {
+        tabs.filter { !it.content.private && !HiddenSpaceStorage.isHiddenContext(it.contextId) }
+    }
 }
+
+/** List of hidden space tabs (isolated persistent tabs). */
+val BrowserState.hiddenTabs: List<TabSessionState>
+    get() = tabs.filter { !it.content.private && HiddenSpaceStorage.isHiddenContext(it.contextId) }
 
 /** List of private tabs. */
 val BrowserState.privateTabs: List<TabSessionState>

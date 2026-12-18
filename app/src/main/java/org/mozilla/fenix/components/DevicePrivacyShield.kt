@@ -13,19 +13,23 @@ import mozilla.components.concept.engine.preferences.SetBrowserPreference
 import mozilla.components.support.base.log.logger.Logger
 
 /**
- * Masks hardware, OS, GPU, battery, sensor, timezone, and browser fingerprints in GeckoView
- * so websites cannot identify which phone model you are using.
+ * Masks hardware, sensor, battery, WebRTC local-IP, and baseline browser fingerprints in GeckoView
+ * without enabling strict resistFingerprinting timezone/timer clamping that breaks real-time web
+ * chats (e.g. Instagram Direct, WhatsApp Web, Telegram Web).
  */
 object DevicePrivacyShield {
     private val logger = Logger("DevicePrivacyShield")
 
-    private val PREF_KEYS = listOf(
+    private val COMPAT_CLEAR_PREF_KEYS = listOf(
         "privacy.resistFingerprinting",
         "privacy.resistFingerprinting.letterboxing",
+        "beacon.enabled",
+    )
+
+    private val ALL_PREF_KEYS = COMPAT_CLEAR_PREF_KEYS + listOf(
         "media.peerconnection.ice.default_address_only",
         "dom.battery.enabled",
         "device.sensors.enabled",
-        "beacon.enabled",
     )
 
     fun applyAsync(engine: Engine, enabled: Boolean) {
@@ -37,35 +41,35 @@ object DevicePrivacyShield {
     @OptIn(ExperimentalAndroidComponentsApi::class)
     fun apply(engine: Engine, enabled: Boolean) {
         runCatching {
-            engine.settings.fingerprintingProtection = enabled
-            engine.settings.fingerprintingProtectionPrivateBrowsing = enabled
+            engine.settings.fingerprintingProtection = false
+            engine.settings.fingerprintingProtectionPrivateBrowsing = false
             engine.settings.baselineFingerprintingProtection = enabled
-            engine.settings.fdlibmMathEnabled = enabled
+            engine.settings.fdlibmMathEnabled = false
             engine.settings.globalPrivacyControlEnabled = enabled
+        }
+
+        // Always clear legacy resistFingerprinting / beacon overrides from v1.0.5-v1.0.7
+        // so messaging/chat sites keep valid timestamps, WebSockets, and sendBeacon.
+        val keysToClear = if (enabled) COMPAT_CLEAR_PREF_KEYS else ALL_PREF_KEYS
+        keysToClear.forEach { key ->
+            engine.clearBrowserUserPref(
+                pref = key,
+                onSuccess = {},
+                onError = { logger.warn("Failed to clear pref $key", it) },
+            )
         }
 
         if (enabled) {
             val prefs = listOf(
-                SetBrowserPreference.setBoolPref("privacy.resistFingerprinting", true, Branch.USER),
-                SetBrowserPreference.setBoolPref("privacy.resistFingerprinting.letterboxing", false, Branch.USER),
                 SetBrowserPreference.setBoolPref("media.peerconnection.ice.default_address_only", true, Branch.USER),
                 SetBrowserPreference.setBoolPref("dom.battery.enabled", false, Branch.USER),
                 SetBrowserPreference.setBoolPref("device.sensors.enabled", false, Branch.USER),
-                SetBrowserPreference.setBoolPref("beacon.enabled", false, Branch.USER),
             )
             engine.setBrowserPrefs(
                 prefs = prefs,
-                onSuccess = { logger.debug("Device privacy shield enabled") },
+                onSuccess = { logger.debug("Device privacy shield enabled (chat-compatible)") },
                 onError = { logger.warn("Failed to apply device shield prefs", it) },
             )
-        } else {
-            PREF_KEYS.forEach { key ->
-                engine.clearBrowserUserPref(
-                    pref = key,
-                    onSuccess = {},
-                    onError = { logger.warn("Failed to clear pref $key", it) },
-                )
-            }
         }
     }
 }

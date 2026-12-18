@@ -22,7 +22,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,6 +54,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.core.graphics.createBitmap
 import mozilla.components.compose.base.annotation.FlexibleWindowPreview
@@ -79,6 +85,9 @@ fun WallpaperSettings(
     selectedWallpaper: Wallpaper,
     onSelectWallpaper: (Wallpaper) -> Unit,
     onLearnMoreClick: (String, String) -> Unit,
+    hasCustomWallpaper: Boolean = false,
+    onPickCustomWallpaperClick: (() -> Unit)? = null,
+    onClearCustomWallpaperClick: (() -> Unit)? = null,
 ) {
     Surface {
         Column(
@@ -88,6 +97,46 @@ fun WallpaperSettings(
                     .padding(horizontal = FirefoxTheme.layout.space.dynamic400)
         ) {
             Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.dynamic400))
+
+            if (onPickCustomWallpaperClick != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Custom Wallpaper",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = FirefoxTheme.typography.subtitle2,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Pick any photo from your phone gallery for the Normal home background.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = FirefoxTheme.typography.caption,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = onPickCustomWallpaperClick,
+                                shape = RoundedCornerShape(10.dp),
+                            ) {
+                                Text("Choose Photo")
+                            }
+                            if (hasCustomWallpaper && onClearCustomWallpaperClick != null) {
+                                OutlinedButton(
+                                    onClick = onClearCustomWallpaperClick,
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
+                                    Text("Reset")
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.dynamic400))
+            }
 
             wallpaperGroups.forEach { (collection, wallpapers) ->
                 if (wallpapers.isNotEmpty()) {

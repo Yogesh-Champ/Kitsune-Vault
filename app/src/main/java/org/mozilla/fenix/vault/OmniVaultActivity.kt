@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.media.ExifInterface
@@ -143,6 +144,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import kotlin.math.abs
@@ -204,7 +206,9 @@ private object VaultBitmapHelper {
     fun decodeSampledOrientedImage(file: File, targetSize: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return decodeWithImageDecoder(file, targetSize)
+        }
         var sample = 1
         while (bounds.outWidth / (sample * 2) >= targetSize &&
             bounds.outHeight / (sample * 2) >= targetSize
@@ -214,7 +218,7 @@ private object VaultBitmapHelper {
         val raw = BitmapFactory.decodeFile(
             file.absolutePath,
             BitmapFactory.Options().apply { inSampleSize = sample },
-        ) ?: return null
+        ) ?: decodeWithImageDecoder(file, targetSize) ?: return null
 
         val orientation = runCatching {
             ExifInterface(file.absolutePath).getAttributeInt(
@@ -245,6 +249,26 @@ private object VaultBitmapHelper {
             if (rotated !== raw) raw.recycle()
             rotated
         }.getOrDefault(raw)
+    }
+
+    private fun decodeWithImageDecoder(file: File, targetSize: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return runCatching {
+            val source = ImageDecoder.createSource(file)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width
+                val h = info.size.height
+                val maxDim = max(w, h)
+                if (maxDim > targetSize && targetSize > 0) {
+                    val scale = targetSize.toFloat() / maxDim.toFloat()
+                    decoder.setTargetSize(
+                        (w * scale).toInt().coerceAtLeast(1),
+                        (h * scale).toInt().coerceAtLeast(1),
+                    )
+                }
+            }
+        }.getOrNull()
     }
 
     fun rotateBitmap(source: Bitmap, degrees: Int): Bitmap {
@@ -364,9 +388,14 @@ private object VaultThumbCache {
     private fun decodeVideoFrame(file: File): Bitmap? {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(file.absolutePath)
+            val setOk = runCatching { retriever.setDataSource(file.absolutePath) }.isSuccess
+            if (!setOk) {
+                FileInputStream(file).use { retriever.setDataSource(it.fd) }
+            }
             retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.frameAtTime
+        } catch (_: Throwable) {
+            null
         } finally {
             runCatching { retriever.release() }
         }
@@ -1737,6 +1766,7 @@ private fun VaultMediaViewer(
                     isActivePage = isActive,
                     showControls = showChrome,
                     onToggleChrome = { showChrome = !showChrome },
+                    onOpenExternal = { onOpenExternal(entry) },
                 )
             } else {
                 VaultZoomableImagePage(
@@ -1748,6 +1778,7 @@ private fun VaultMediaViewer(
                             isCurrentPageZoomed = zoomed
                         }
                     },
+                    onOpenExternal = { onOpenExternal(entry) },
                 )
             }
         }
@@ -1934,15 +1965,19 @@ private fun VaultZoomableImagePage(
     isActivePage: Boolean,
     onToggleChrome: () -> Unit,
     onZoomChanged: (Boolean) -> Unit,
+    onOpenExternal: () -> Unit,
 ) {
+    var decodeFinished by remember(entry.file.absolutePath, entry.lastModified) { mutableStateOf(false) }
     val imageBitmap by produceState<ImageBitmap?>(
         initialValue = null,
         entry.file.absolutePath,
         entry.lastModified,
     ) {
+        decodeFinished = false
         value = withContext(Dispatchers.IO) {
             VaultBitmapHelper.decodeSampledOrientedImage(entry.file, 2048)?.asImageBitmap()
         }
+        decodeFinished = true
     }
 
     var scale by remember { mutableFloatStateOf(1f) }
@@ -2021,8 +2056,29 @@ private fun VaultZoomableImagePage(
                         translationY = offset.y,
                     ),
             )
-        } else {
+        } else if (!decodeFinished) {
             CircularProgressIndicator(color = Color.White)
+        } else {
+            Surface(
+                color = Color.Black.copy(alpha = 0.82f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.padding(24.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Unable to display this image inside the built-in viewer.",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Button(onClick = onOpenExternal) {
+                        Text("Open with Phone Gallery")
+                    }
+                }
+            }
         }
     }
 }
@@ -2033,6 +2089,7 @@ private fun VaultVideoPlayerPage(
     isActivePage: Boolean,
     showControls: Boolean,
     onToggleChrome: () -> Unit,
+    onOpenExternal: () -> Unit,
 ) {
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
     var isPrepared by remember { mutableStateOf(false) }
@@ -2123,7 +2180,7 @@ private fun VaultVideoPlayerPage(
                         errorText = "Unable to play this video format inside the built-in player."
                         true
                     }
-                    setVideoPath(entry.file.absolutePath)
+                    setVideoURI(Uri.fromFile(entry.file))
                 }
                 videoViewRef = vv
                 container.addView(vv)
@@ -2137,16 +2194,24 @@ private fun VaultVideoPlayerPage(
 
         errorText?.let { err ->
             Surface(
-                color = Color.Black.copy(alpha = 0.8f),
-                shape = RoundedCornerShape(12.dp),
+                color = Color.Black.copy(alpha = 0.82f),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.padding(24.dp),
             ) {
-                Text(
-                    text = err,
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(16.dp),
-                )
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = err,
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Button(onClick = onOpenExternal) {
+                        Text("Open with Phone Gallery")
+                    }
+                }
             }
         }
 

@@ -42,10 +42,32 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.Dp
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import mozilla.components.support.utils.HiddenSpaceStorage
+import androidx.core.net.toUri
 import mozilla.components.compose.base.modifier.thenConditional
 import mozilla.components.compose.base.theme.Theme
 import mozilla.components.feature.top.sites.TopSite
@@ -216,6 +238,20 @@ internal fun Homepage(
 
                         is HomepageState.Normal -> {
                             val context = LocalContext.current
+                            val hpScope = rememberCoroutineScope()
+                            var showNormalWallpaperDialog by remember { mutableStateOf(false) }
+                            val normalWallpaperVer by HiddenSpaceStorage.normalWallpaperVersionFlow.collectAsState()
+                            val hasCustomNormalWp = remember(normalWallpaperVer) {
+                                HiddenSpaceStorage.hasCustomWallpaper(context, isHidden = false)
+                            }
+                            val pickNormalWallpaper = rememberLauncherForActivityResult(
+                                ActivityResultContracts.GetContent(),
+                            ) { uri: Uri? ->
+                                val safeUri = uri ?: return@rememberLauncherForActivityResult
+                                hpScope.launch(Dispatchers.IO) {
+                                    HiddenSpaceStorage.saveCustomWallpaper(context, safeUri, isHidden = false)
+                                }
+                            }
 
                             LaunchedEffect(showLongfoxAnimation) {
                                 if (showLongfoxAnimation) {
@@ -261,6 +297,131 @@ internal fun Homepage(
                                             )
                                         )
                                         shortcutsDialogState = DialogState.AddShortcutBottomSheet
+                                    },
+                                )
+                            }
+
+                            val useDarkGlassPills = hasCustomNormalWp ||
+                                isSystemInDarkTheme() ||
+                                WallpaperTheme.onWallpaper == Color.White
+                            val pillBackground = if (useDarkGlassPills) {
+                                Color(0xCC161524)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            }
+                            val pillTextColor = if (useDarkGlassPills) {
+                                Color.White
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                            val pillIconTint = if (useDarkGlassPills) {
+                                Color(0xFFC4B5FD)
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                            val pillBorderColor = if (useDarkGlassPills) {
+                                Color.White.copy(alpha = 0.22f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = horizontalMargin, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Surface(
+                                    onClick = { shortcutsDialogState = DialogState.AddShortcut },
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = pillBackground,
+                                    contentColor = pillTextColor,
+                                    border = BorderStroke(1.dp, pillBorderColor),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = iconsR.drawable.mozac_ic_plus_24),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp),
+                                            tint = pillIconTint,
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Add Shortcut",
+                                            color = pillTextColor,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = { showNormalWallpaperDialog = true },
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = pillBackground,
+                                    contentColor = pillTextColor,
+                                    border = BorderStroke(1.dp, pillBorderColor),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = iconsR.drawable.mozac_ic_image_24),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp),
+                                            tint = pillIconTint,
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Wallpaper",
+                                            color = pillTextColor,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (showNormalWallpaperDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { showNormalWallpaperDialog = false },
+                                    title = { Text("Home Wallpaper") },
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text("Set any image from your phone gallery as your Normal Home background.")
+                                        }
+                                    },
+                                    confirmButton = {
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            TextButton(
+                                                onClick = {
+                                                    showNormalWallpaperDialog = false
+                                                    pickNormalWallpaper.launch("image/*")
+                                                },
+                                            ) {
+                                                Text("Pick from Gallery")
+                                            }
+                                            if (hasCustomNormalWp) {
+                                                TextButton(
+                                                    onClick = {
+                                                        showNormalWallpaperDialog = false
+                                                        HiddenSpaceStorage.clearCustomWallpaper(context, isHidden = false)
+                                                    },
+                                                ) {
+                                                    Text("Reset Wallpaper", color = MaterialTheme.colorScheme.error)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showNormalWallpaperDialog = false }) {
+                                            Text("Cancel")
+                                        }
                                     },
                                 )
                             }

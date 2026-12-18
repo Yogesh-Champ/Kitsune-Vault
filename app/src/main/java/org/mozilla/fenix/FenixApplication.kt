@@ -87,6 +87,7 @@ import mozilla.components.support.locale.LocaleManager
 import mozilla.components.support.remotesettings.GlobalRemoteSettingsDependencyProvider
 import mozilla.components.support.rusthttp.RustHttpConfig
 import mozilla.components.support.utils.Browsers
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.support.utils.PrivateVaultStorage
 import mozilla.components.support.utils.RunWhenReadyQueue
 import mozilla.components.support.utils.logElapsedTime
@@ -203,6 +204,7 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
     override fun onCreate() {
         super.onCreate()
         PrivateVaultStorage.init(applicationContext)
+        HiddenSpaceStorage.init(applicationContext)
         initializeFenixProcess()
     }
 

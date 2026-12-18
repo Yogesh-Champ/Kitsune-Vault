@@ -8,7 +8,14 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.net.Uri
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import mozilla.components.support.utils.HiddenSpaceStorage
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.coordinatorlayout.widget.CoordinatorLayout
@@ -41,6 +48,22 @@ class WallpaperSettingsFragment : Fragment(), SystemInsetsPaddedFragment {
         requireComponents.useCases.wallpaperUseCases
     }
 
+    private val pickCustomWallpaperLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            val safeUri = uri ?: return@registerForActivityResult
+            viewLifecycleOwner.lifecycleScope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    HiddenSpaceStorage.saveCustomWallpaper(requireContext(), safeUri, isHidden = false)
+                }
+                if (saved && view != null) {
+                    Snackbar.make(
+                        snackBarParentView = requireView(),
+                        snackbarState = SnackbarState(message = "Custom wallpaper applied"),
+                    ).show()
+                }
+            }
+        }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -66,6 +89,8 @@ class WallpaperSettingsFragment : Fragment(), SystemInsetsPaddedFragment {
                                 .value
 
                         val coroutineScope = rememberCoroutineScope()
+                        val customVersion by HiddenSpaceStorage.normalWallpaperVersionFlow.collectAsState()
+                        val hasCustom = androidx.compose.runtime.remember(customVersion) { HiddenSpaceStorage.hasCustomWallpaper(requireContext(), isHidden = false) }
 
                         WallpaperSettings(
                             wallpaperGroups = wallpapers.groupByDisplayableCollection(),
@@ -73,7 +98,13 @@ class WallpaperSettingsFragment : Fragment(), SystemInsetsPaddedFragment {
                             loadWallpaperResource = { wallpaper, size ->
                                 wallpaperUseCases.loadThumbnail(wallpaper, size)
                             },
+                            hasCustomWallpaper = hasCustom,
+                            onPickCustomWallpaperClick = { pickCustomWallpaperLauncher.launch("image/*") },
+                            onClearCustomWallpaperClick = {
+                                HiddenSpaceStorage.clearCustomWallpaper(requireContext(), isHidden = false)
+                            },
                             onSelectWallpaper = {
+                                HiddenSpaceStorage.clearCustomWallpaper(requireContext(), isHidden = false)
                                 if (it.name != currentWallpaper.name) {
                                     coroutineScope.launch {
                                         val result = wallpaperUseCases.selectWallpaper(it)

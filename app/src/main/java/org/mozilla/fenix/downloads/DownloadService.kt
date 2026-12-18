@@ -6,6 +6,7 @@ package org.mozilla.fenix.downloads
 
 import mozilla.components.browser.state.store.BrowserStore
 import mozilla.components.feature.downloads.AbstractFetchDownloadService
+import mozilla.components.feature.downloads.VaultOkHttpDownloadEngine
 import mozilla.components.feature.downloads.DefaultPackageNameProvider
 import mozilla.components.feature.downloads.DownloadEstimator
 import mozilla.components.feature.downloads.FileSizeFormatter
@@ -20,7 +21,7 @@ import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.settings.downloads.DownloadLocationManager
 
 class DownloadService : AbstractFetchDownloadService() {
-    override val httpClient by lazy { components.core.client }
+    override val httpClient by lazy { VaultOkHttpDownloadEngine.createFastFetchClient(components.core.client) }
     override val store: BrowserStore by lazy { components.core.store }
     override val style: Style by lazy { Style(R.color.fx_mobile_tertiary) }
     override val notificationsDelegate: NotificationsDelegate by lazy { components.notificationsDelegate }

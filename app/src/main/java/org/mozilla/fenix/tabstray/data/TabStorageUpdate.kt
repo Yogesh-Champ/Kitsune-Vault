@@ -26,4 +26,6 @@ data class TabStorageUpdate(
     val privateTabs: List<TabsTrayItem>,
     val selectedPrivateItemIndex: Int,
     val tabGroups: List<TabsTrayItem.TabGroup>,
+    val hiddenTabs: List<TabsTrayItem.Tab> = emptyList(),
+    val selectedHiddenItemIndex: Int = 0,
 )

@@ -20,6 +20,7 @@ import mozilla.components.feature.search.ext.parseSearchTerms
 import mozilla.components.lib.state.Middleware
 import mozilla.components.lib.state.Store
 import mozilla.components.support.base.log.logger.Logger
+import mozilla.components.support.utils.HiddenSpaceStorage
 
 /** This [Middleware] reacts to various browsing events and records history metadata as needed. */
 class HistoryMetadataMiddleware(private val historyMetadataService: HistoryMetadataService) :
@@ -152,6 +153,7 @@ class HistoryMetadataMiddleware(private val historyMetadataService: HistoryMetad
         store: Store<BrowserState, BrowserAction>,
         tab: TabSessionState,
     ) {
+        if (HiddenSpaceStorage.isHiddenContext(tab.contextId)) return
         val tabParent = tab.getParent(store)
         val previousUrlIndex = tab.content.history.currentIndex - 1
         val tabMetadataHasSearchTerms = !tab.historyMetadata?.searchTerm.isNullOrBlank()

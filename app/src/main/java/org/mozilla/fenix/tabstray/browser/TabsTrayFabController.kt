@@ -12,6 +12,9 @@ interface TabsTrayFabController {
     /** Opens a new private tab. */
     fun handlePrivateTabsFabClick()
 
+    /** Opens a new Hidden Space tab. */
+    fun handleHiddenTabsFabClick() {}
+
     /** Starts a re-sync of synced content if a sync isn't already underway. */
     fun handleSyncedTabsFabClick()
 }

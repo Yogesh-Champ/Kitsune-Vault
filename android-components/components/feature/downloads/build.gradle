@@ -50,6 +50,7 @@ dependencies {
     implementation libs.google.material
     ksp libs.androidx.room.compiler
     implementation libs.kotlinx.coroutines
+    implementation libs.okhttp
 
     testImplementation project(':components:concept-engine')
     testImplementation project(':components:support-test')

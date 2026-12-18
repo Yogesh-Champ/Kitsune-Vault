@@ -65,6 +65,12 @@ internal object TabsTrayReducer {
                 is TabsTrayAction.UpdatePbmLockStatus ->
                     state.copy(privateBrowsing = state.privateBrowsing.copy(isLocked = action.isLocked))
 
+                is TabsTrayAction.UpdateHiddenLockStatus ->
+                    state.copy(hiddenBrowsing = state.hiddenBrowsing.copy(isUnlocked = action.isUnlocked))
+
+                is TabsTrayAction.UpdateHiddenHistoryCount ->
+                    state.copy(hiddenBrowsing = state.hiddenBrowsing.copy(historyCount = action.count))
+
                 // Drag actions
                 is TabsTrayAction.TabDragStart,
                 is TabsTrayAction.TabDragCancel -> handleTabDragActions(state = state, action = action)

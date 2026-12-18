@@ -12,6 +12,7 @@ internal object TabsTrayTestTag {
     const val BANNER_HANDLE = "$BANNER_ROOT.handle"
     const val NORMAL_TABS_PAGE_BUTTON = "$BANNER_ROOT.normalTabsPageButton"
     const val PRIVATE_TABS_PAGE_BUTTON = "$BANNER_ROOT.privateTabsPageButton"
+    const val HIDDEN_TABS_PAGE_BUTTON = "$BANNER_ROOT.hiddenTabsPageButton"
     const val TAB_GROUPS_PAGE_BUTTON = "$BANNER_ROOT.tabGroupsPageButton"
     const val SYNCED_TABS_PAGE_BUTTON = "$BANNER_ROOT.syncedTabsPageButton"
 
@@ -38,6 +39,7 @@ internal object TabsTrayTestTag {
     private const val TAB_LIST_ROOT = "$TABS_TRAY.tabList"
     const val NORMAL_TABS_LIST = "$TAB_LIST_ROOT.normal"
     const val PRIVATE_TABS_LIST = "$TAB_LIST_ROOT.private"
+    const val HIDDEN_TABS_LIST = "$TAB_LIST_ROOT.hidden"
     const val TAB_GROUPS_LIST = "$TAB_LIST_ROOT.groups"
     const val SYNCED_TABS_LIST = "$TAB_LIST_ROOT.synced"
 

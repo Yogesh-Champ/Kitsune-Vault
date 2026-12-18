@@ -28,6 +28,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mozilla.components.browser.state.action.AwesomeBarAction.EngagementFinished
 import mozilla.components.browser.state.search.SearchEngine
+import mozilla.components.browser.state.selector.selectedTab
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.browser.state.search.SearchEngine.Type.APPLICATION
 import mozilla.components.browser.state.search.SearchEngine.Type.CUSTOM
 import mozilla.components.browser.state.selector.findTab
@@ -349,6 +351,10 @@ class BrowserToolbarSearchMiddleware(
                 else -> appStore.state.searchState.searchAccessPoint
             }
 
+        val hiddenContext =
+            components.core.store.state.selectedTab
+                ?.contextId
+                ?.takeIf { HiddenSpaceStorage.isHiddenContext(it) && HiddenSpaceStorage.isUnlocked }
         components.useCases.fenixBrowserUseCases.loadUrlOrSearch(
             searchTermOrURL = text,
             newTab = newTab,
@@ -356,6 +362,7 @@ class BrowserToolbarSearchMiddleware(
             private = browsingModeManager.mode.isPrivate,
             searchEngine = searchEngine,
             accessPoint = searchAccessPoint.toSearchAccessPoint(),
+            contextId = hiddenContext,
         )
 
         if (text.isUrl() || searchEngine == null) {

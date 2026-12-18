@@ -41,16 +41,20 @@
 - **In-App Crop & Rotate (`VaultImageCropScreen`):** Drag corners, edges (`Free` mode), or inside the selection box with **`Free`**, **`1:1`**, **`4:3`**, **`3:4`**, **`16:9`**, and **`9:16`** aspect presets plus **`Rotate 90°`**, then **`Save Copy`** privately inside the current Vault folder or **`Replace Original`**.
 
 ### 4. Fast Parallel Large-File Downloads
-- **6-Connection HTTP `Range` Downloader (`tryPerformParallelVaultDownload`):** For Vault downloads `>= 4 MB` on `http/https` servers supporting `206 Partial Content`, downloads 6 segments in parallel into a pre-sized `.part` file via `RandomAccessFile` before atomic rename—automatically falling back to single-stream if unsupported.
+- **6-Connection OkHttp `Range` Downloader (`VaultOkHttpDownloadEngine`):** Powered by embedded **OkHttp 5.5.1** with HTTP/2 & connection pooling; downloads Vault files `>= 4 MB` using 6 parallel `206 Partial Content` streams into a pre-sized `.part` file via `RandomAccessFile` before atomic rename, with automatic single-stream fallback.
 - **256 KB Buffered Reads & 512 KB Buffered Writes:** Eliminates small unbuffered file writes and per-chunk coroutine throttle allocations across both single-stream downloads and Vault imports.
 
-### 5. Hide Phone Model & Anti-Fingerprinting (`DevicePrivacyShield`)
+### 5. Locked Hidden Space ("Two-Browser" Mode) & Custom Wallpapers
+- **Isolated 3rd Tab Mode (`Hidden`):** Switch between **Normal**, **Private**, and a locked **Hidden** space inside the Tabs Menu (`HiddenTabsPage`), auto-locking after 1 minute in the background.
+- **Full Container & UI Isolation:** Hidden tabs run inside an isolated GeckoView container (`contextId = "kitsune_hidden_space"`) with separate top tab strip, `+` New Tab routing, and persistent **Hidden History** (`hidden_history.json`) + **Clear History / Clear All** controls.
+- **Frosted Hidden Start Page & Normal Home Custom Wallpaper:** Dedicated frosted-glass Hidden Space start page with isolated shortcuts (`+ Add` / edit / delete), independent **Gallery or Private Vault Custom Wallpaper**, plus frosted **Add Shortcut** & **Wallpaper** controls on the Normal Homepage (`WallpaperBackground`, `WallpaperSettings`).
+
+### 6. Hide Phone Model & Anti-Fingerprinting (`DevicePrivacyShield`)
 - Enabled by default under **Settings → Enhanced Tracking Protection → Hide phone model & fingerprint** (`maskDeviceIdentity`):
-  - **Device & OS Masking (`privacy.resistFingerprinting`):** Normalizes `User-Agent` to a generic `Android 10; Mobile` baseline, spoofs UTC timezone, quantizes screen/viewport dimensions, and masks GPU/WebGL renderer, CPU core count, RAM, Canvas, and AudioContext fingerprints (without mobile letterboxing borders).
   - **WebRTC & Sensor Hardening:** Enables `media.peerconnection.ice.default_address_only` to prevent local IP leaks, disables battery/motion sensor/beacon APIs, and enables **Global Privacy Control** + Firefox's built-in **Fingerprinting Protection**.
 - **Scroll-to-Hide Webpage Toolbar:** Browser URL/search bar auto-hides on webpage scroll (**Settings → Customize → Scroll to hide toolbar**).
 
-### 6. Direct File Upload from Private Vault
+### 7. Direct File Upload from Private Vault
 - When any website triggers `<input type="file">`, Kitsune Vault offers **Choose from Private Vault** alongside **Device Files / Camera**, sharing selected files directly via `FileProvider` without copying to public storage.
 
 ---
@@ -92,7 +96,10 @@ The output APK will be generated under `gradle/build/app/outputs/apk/forkRelease
 | Component | Role |
 |---|---|
 | `android-components/.../PrivateVaultStorage.kt` | Isolated `filesDir/vault_downloads`, nested folders, recursive move/rename/delete, `.nomedia`, `FileProvider` URIs, fast buffered import & Gallery export |
-| `android-components/.../AbstractFetchDownloadService.kt` | 6-connection parallel `Range` downloader for large files, `256 KB` buffered streaming, and zero-allocation progress throttling |
+| `android-components/.../VaultOkHttpDownloadEngine.kt` | Embedded **OkHttp 5.5.1** 6-connection parallel `Range` downloader with HTTP/2 connection pooling & single-stream fallback |
+| `android-components/.../HiddenSpaceStorage.kt` | Lock state, isolated `hidden_history.json`, hidden shortcuts, and separate Normal/Hidden custom wallpaper persistence |
+| `app/.../browser/HiddenSpaceHomeOverlay.kt` | Frosted-glass Hidden Space start page with isolated shortcuts, history drawer, Vault shortcut, and Gallery/Vault wallpaper picker |
+| `app/.../tabstray/ui/tabpage/HiddenTabsPage.kt` | Locked Hidden Space 3rd tab page and history clear controls inside the Tabs Tray |
 | `android-components/.../DefaultDownloadFileWriter.kt` | `512 KB` buffered stream writing directly to private Vault storage |
 | `android-components/.../FilePicker.kt` | Adds **Choose from Private Vault** to `<input type="file">` prompts |
 | `app/.../vault/OmniVaultActivity.kt` | Jetpack Compose Vault Space, nested folders & move picker, auto-hide header/search, in-app photo/video Gallery (`VaultMediaViewer`), and Crop & Rotate editor (`VaultImageCropScreen`) |

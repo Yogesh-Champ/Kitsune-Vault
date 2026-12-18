@@ -51,6 +51,7 @@ class WindowFeature(
                                         selectTab = true,
                                         parentId = state.id,
                                         engineSession = windowRequest.prepare(),
+                                        contextId = state.contextId,
                                         private = state.content.private,
                                     )
                                     windowRequest.start()

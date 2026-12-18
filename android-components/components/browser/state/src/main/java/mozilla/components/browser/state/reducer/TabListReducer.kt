@@ -10,6 +10,7 @@ import mozilla.components.browser.state.selector.findTab
 import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.browser.state.state.BrowserState
 import mozilla.components.browser.state.state.TabSessionState
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.browser.state.state.recover.toTabSessionStates
 
 internal object TabListReducer {
@@ -116,6 +117,7 @@ internal object TabListReducer {
                                 findNewSelectedTabId(
                                     tabs = updatedTabList,
                                     isPrivate = tabToRemove.content.private,
+                                    isHidden = HiddenSpaceStorage.isHiddenContext(tabToRemove.contextId),
                                     previousIndex = previousIndex,
                                     excludedTabIds = action.excludedFallbackTabIds,
                                 )
@@ -155,6 +157,7 @@ internal object TabListReducer {
                             findNewSelectedTabId(
                                 updatedTabList,
                                 removedSelectedTab.content.private,
+                                HiddenSpaceStorage.isHiddenContext(removedSelectedTab.contextId),
                                 previousIndex,
                                 action.excludedFallbackTabIds,
                             )
@@ -204,11 +207,18 @@ internal object TabListReducer {
                     tabs = combinedTabList,
                     selectedTabId =
                         if (action.selectedTabId != null && state.selectedTabId == null) {
-                            // We only want to update the selected tab if none has been already selected. Otherwise we
-                            // may
-                            // switch to a restored tab even though the user is already looking at an existing tab (e.g.
-                            // a tab that came from an intent).
-                            action.selectedTabId
+                            val targetTab = combinedTabList.firstOrNull { it.id == action.selectedTabId }
+                            if (targetTab != null &&
+                                HiddenSpaceStorage.isHiddenContext(targetTab.contextId) &&
+                                !HiddenSpaceStorage.isUnlocked
+                            ) {
+                                combinedTabList
+                                    .filter { !it.content.private && !HiddenSpaceStorage.isHiddenContext(it.contextId) }
+                                    .maxByOrNull { it.lastAccess }
+                                    ?.id
+                            } else {
+                                action.selectedTabId
+                            }
                         } else {
                             state.selectedTabId
                         },
@@ -240,11 +250,14 @@ internal object TabListReducer {
             }
 
             is TabListAction.RemoveAllNormalTabsAction -> {
-                val selectionAffected = state.selectedTab?.content?.private == false
-                val partition = state.tabs.partition { it.content.private }
-                val privateTabs = partition.first
+                val selectionAffected =
+                    state.selectedTab?.let {
+                        !it.content.private && !HiddenSpaceStorage.isHiddenContext(it.contextId)
+                    } == true
+                val preservedTabs =
+                    state.tabs.filter { it.content.private || HiddenSpaceStorage.isHiddenContext(it.contextId) }
                 state.copy(
-                    tabs = privateTabs,
+                    tabs = preservedTabs,
                     selectedTabId =
                         if (selectionAffected) {
                             // If the selection is affected, we'll set it to null as there's no
@@ -282,6 +295,7 @@ private fun findNewParentId(
 private fun findNewSelectedTabId(
     tabs: List<TabSessionState>,
     isPrivate: Boolean,
+    isHidden: Boolean = false,
     previousIndex: Int,
     excludedTabIds: Set<String> = emptySet(),
 ): String? {
@@ -291,7 +305,9 @@ private fun findNewSelectedTabId(
     }
 
     val predicate: (TabSessionState) -> Boolean = { tab ->
-        tab.content.private == isPrivate && !excludedTabIds.contains(tab.id)
+        tab.content.private == isPrivate &&
+            HiddenSpaceStorage.isHiddenContext(tab.contextId) == isHidden &&
+            !excludedTabIds.contains(tab.id)
     }
 
     // If the previous index is still a valid index and if this is a private/normal tab we are looking for then

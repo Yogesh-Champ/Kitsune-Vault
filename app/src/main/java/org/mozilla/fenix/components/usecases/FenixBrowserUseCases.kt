@@ -6,6 +6,7 @@ package org.mozilla.fenix.components.usecases
 
 import mozilla.components.browser.state.search.SearchAccessPoint
 import mozilla.components.browser.state.search.SearchEngine
+import mozilla.components.feature.search.ext.buildSearchUrl
 import mozilla.components.browser.state.state.SessionState
 import mozilla.components.concept.base.profiler.Profiler
 import mozilla.components.concept.engine.EngineSession
@@ -61,6 +62,7 @@ class FenixBrowserUseCases(
         historyMetadata: HistoryMetadataKey? = null,
         additionalHeaders: Map<String, String>? = null,
         accessPoint: String = SearchAccessPoint.DEFAULT,
+        contextId: String? = null,
     ) {
         val startTime = profiler?.getProfilerTime()
 
@@ -74,6 +76,7 @@ class FenixBrowserUseCases(
                 tabsUseCases.addTab.invoke(
                     url = url,
                     flags = flags,
+                    contextId = contextId,
                     private = private,
                     historyMetadata = historyMetadata,
                     originalInput = searchTermOrURL,
@@ -87,21 +90,33 @@ class FenixBrowserUseCases(
             }
         } else {
             if (newTab) {
-                val searchUseCase =
-                    if (private) {
-                        searchUseCases.newPrivateTabSearch
-                    } else {
-                        searchUseCases.newTabSearch
-                    }
-                searchUseCase.invoke(
-                    searchTerms = searchTermOrURL,
-                    source = SessionState.Source.Internal.UserEntered,
-                    selected = true,
-                    searchEngine = searchEngine,
-                    flags = flags,
-                    additionalHeaders = additionalHeaders,
-                    accessPoint = accessPoint,
-                )
+                if (contextId != null && !private) {
+                    tabsUseCases.addTab.invoke(
+                        url = searchEngine.buildSearchUrl(searchTermOrURL),
+                        selectTab = true,
+                        source = SessionState.Source.Internal.UserEntered,
+                        contextId = contextId,
+                        private = false,
+                        searchTerms = searchTermOrURL,
+                        flags = flags,
+                    )
+                } else {
+                    val searchUseCase =
+                        if (private) {
+                            searchUseCases.newPrivateTabSearch
+                        } else {
+                            searchUseCases.newTabSearch
+                        }
+                    searchUseCase.invoke(
+                        searchTerms = searchTermOrURL,
+                        source = SessionState.Source.Internal.UserEntered,
+                        selected = true,
+                        searchEngine = searchEngine,
+                        flags = flags,
+                        additionalHeaders = additionalHeaders,
+                        accessPoint = accessPoint,
+                    )
+                }
             } else {
                 searchUseCases.defaultSearch.invoke(
                     searchTerms = searchTermOrURL,
@@ -137,12 +152,15 @@ class FenixBrowserUseCases(
         private: Boolean = appStore.state.mode.isPrivate,
         startLoading: Boolean = true,
         selectTab: Boolean = true,
+        contextId: String? = null,
+        url: String = ABOUT_HOME_URL,
     ): String {
         return tabsUseCases.addTab.invoke(
-            url = ABOUT_HOME_URL,
+            url = url,
             title = homepageTitle,
             selectTab = selectTab,
             startLoading = startLoading,
+            contextId = contextId,
             private = private,
         )
     }

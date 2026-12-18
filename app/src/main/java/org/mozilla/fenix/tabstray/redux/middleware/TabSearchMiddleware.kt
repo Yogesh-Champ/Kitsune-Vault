@@ -45,6 +45,9 @@ class TabSearchMiddleware(
                             Page.PrivateTabs -> {
                                 state.privateBrowsing.tabs
                             }
+                            Page.HiddenTabs -> {
+                                if (state.hiddenBrowsing.isUnlocked) state.hiddenBrowsing.tabs else emptyList()
+                            }
                             else -> emptyList()
                         }
 

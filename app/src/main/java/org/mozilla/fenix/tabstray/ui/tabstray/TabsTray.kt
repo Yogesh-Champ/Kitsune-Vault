@@ -51,6 +51,7 @@ import org.mozilla.fenix.tabstray.ui.banner.TabsTrayBanner
 import org.mozilla.fenix.tabstray.ui.fab.TabManagerFloatingToolbar
 import org.mozilla.fenix.tabstray.ui.syncedtabs.OnTabClick as OnSyncedTabClick
 import org.mozilla.fenix.tabstray.ui.syncedtabs.OnTabCloseClick as OnSyncedTabClose
+import org.mozilla.fenix.tabstray.ui.tabpage.HiddenTabsPage
 import org.mozilla.fenix.tabstray.ui.tabpage.NormalTabsPage
 import org.mozilla.fenix.tabstray.ui.tabpage.PrivateTabsPage
 import org.mozilla.fenix.tabstray.ui.tabpage.SyncedTabsPage
@@ -154,8 +155,13 @@ fun TabsTray(
     onTabGroupOnboardingShown: () -> Unit,
     onOpenNewNormalTabClicked: () -> Unit,
     onOpenNewPrivateTabClicked: () -> Unit,
+    onOpenNewHiddenTabClicked: () -> Unit = {},
     onSyncedTabsFabClicked: () -> Unit,
     onUnlockPbmClick: () -> Unit,
+    onUnlockHiddenClick: () -> Unit = {},
+    onLockHiddenClick: () -> Unit = {},
+    onOpenHiddenUrlClick: (String) -> Unit = {},
+    onClearHiddenDataClick: (Boolean) -> Unit = {},
     onShareTabGroupClick: (TabsTrayItem.TabGroup) -> Unit,
     trackersBlockedCount: Int? = null,
     onPrivacyReportTapped: (() -> Unit)? = null,
@@ -213,6 +219,7 @@ fun TabsTray(
                 onAction = onAction,
                 onOpenNewNormalTabClicked = onOpenNewNormalTabClicked,
                 onOpenNewPrivateTabClicked = onOpenNewPrivateTabClicked,
+                onOpenNewHiddenTabClicked = onOpenNewHiddenTabClicked,
                 onSyncedTabsFabClicked = onSyncedTabsFabClicked,
                 onTabSettingsClick = onTabSettingsClick,
                 onRecentlyClosedClick = onRecentlyClosedClick,
@@ -291,6 +298,21 @@ fun TabsTray(
                             onItemLongClick = onItemLongClick,
                             itemInteractionHandler = itemInteractionHandler,
                             onUnlockPbmClick = onUnlockPbmClick,
+                        )
+                    }
+
+                    Page.HiddenTabs -> {
+                        HiddenTabsPage(
+                            state = state.hiddenBrowsing,
+                            config = state.config,
+                            onTabClose = onTabClose,
+                            onItemClick = onItemClick,
+                            onItemLongClick = onItemLongClick,
+                            itemInteractionHandler = itemInteractionHandler,
+                            onUnlockHiddenClick = onUnlockHiddenClick,
+                            onLockHiddenClick = onLockHiddenClick,
+                            onOpenHiddenUrlClick = onOpenHiddenUrlClick,
+                            onClearHiddenDataClick = onClearHiddenDataClick,
                         )
                     }
 

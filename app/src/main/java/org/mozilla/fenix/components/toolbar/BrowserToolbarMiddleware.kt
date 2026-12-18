@@ -26,6 +26,8 @@ import mozilla.components.browser.state.action.ContentAction
 import mozilla.components.browser.state.action.EngineAction
 import mozilla.components.browser.state.search.SearchEngine
 import mozilla.components.browser.state.selector.getNormalOrPrivateTabs
+import mozilla.components.browser.state.selector.hiddenTabs
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.browser.state.state.BrowserState
 import mozilla.components.browser.state.state.SecurityInfo
@@ -382,9 +384,13 @@ class BrowserToolbarMiddleware(
                     R.id.browserFragment,
                     BrowserFragmentDirections.actionGlobalTabManagementFragment(
                         page =
-                            when (browsingModeManager.mode) {
-                                Normal -> Page.NormalTabs
-                                Private -> Page.PrivateTabs
+                            if (HiddenSpaceStorage.isHiddenContext(browserStore.state.selectedTab?.contextId)) {
+                                Page.HiddenTabs
+                            } else {
+                                when (browsingModeManager.mode) {
+                                    Normal -> Page.NormalTabs
+                                    Private -> Page.PrivateTabs
+                                }
                             }
                     ),
                 )
@@ -401,7 +407,13 @@ class BrowserToolbarMiddleware(
             }
             is CloseCurrentTab -> {
                 browserStore.state.selectedTab?.let { selectedTab ->
-                    val isLastTab = browserStore.state.getNormalOrPrivateTabs(selectedTab.content.private).size == 1
+                    val isHidden = HiddenSpaceStorage.isHiddenContext(selectedTab.contextId)
+                    val isLastTab =
+                        if (isHidden) {
+                            browserStore.state.hiddenTabs.size == 1
+                        } else {
+                            browserStore.state.getNormalOrPrivateTabs(selectedTab.content.private).size == 1
+                        }
 
                     if (!isLastTab) {
                         useCases.tabsUseCases.removeTab(selectedTab.id, selectParentIfExists = true)
@@ -994,6 +1006,21 @@ class BrowserToolbarMiddleware(
     private fun openNewTab(
         browsingMode: BrowsingMode,
     ) {
+        if (!browsingMode.isPrivate &&
+            HiddenSpaceStorage.isUnlocked &&
+            HiddenSpaceStorage.isHiddenContext(browserStore.state.selectedTab?.contextId)
+        ) {
+            val newHiddenId = useCases.fenixBrowserUseCases.addNewHomepageTab(
+                private = false,
+                startLoading = false,
+                selectTab = true,
+                contextId = HiddenSpaceStorage.HIDDEN_CONTEXT_ID,
+                url = "about:blank",
+            )
+            appStore.dispatch(SearchStarted(newHiddenId))
+            return
+        }
+
         if (!settings.shouldUseDefaultHomepage) {
             useCases.fenixBrowserUseCases.loadUrlOrSearch(
                 searchTermOrURL = settings.customHomepageUrl,
@@ -1461,7 +1488,16 @@ class BrowserToolbarMiddleware(
 
             ToolbarAction.TabCounter -> {
                 val isInPrivateMode = browsingModeManager.mode.isPrivate
-                val tabsCount = browserStore.state.getNormalOrPrivateTabs(isInPrivateMode).size
+                val isHiddenTab =
+                    !isInPrivateMode &&
+                        HiddenSpaceStorage.isUnlocked &&
+                        HiddenSpaceStorage.isHiddenContext(browserStore.state.selectedTab?.contextId)
+                val tabsCount =
+                    if (isHiddenTab) {
+                        browserStore.state.hiddenTabs.size
+                    } else {
+                        browserStore.state.getNormalOrPrivateTabs(isInPrivateMode).size
+                    }
 
                 val tabCounterDescription =
                     if (isInPrivateMode) {

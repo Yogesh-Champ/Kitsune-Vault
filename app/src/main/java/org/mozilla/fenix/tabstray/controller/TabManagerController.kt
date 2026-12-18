@@ -19,7 +19,11 @@ import mozilla.components.browser.state.selector.normalTabs
 import mozilla.components.browser.state.selector.privateTabs
 import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.browser.state.state.BrowserState
+import mozilla.components.browser.state.selector.hiddenTabs
+import mozilla.components.browser.state.selector.normalTabs
+import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.browser.state.store.BrowserStore
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.browser.storage.sync.Tab
 import mozilla.components.concept.base.profiler.Profiler
 import mozilla.components.concept.engine.prompt.ShareData
@@ -168,6 +172,15 @@ interface TabManagerController : SyncedTabsController, InactiveTabsController, T
     /** Called when clicking the close all tabs button. */
     fun onCloseAllTabsClicked(private: Boolean)
 
+    /** Opens a URL from Hidden History inside Hidden Space. */
+    fun handleOpenHiddenUrl(url: String) {}
+
+    /** Clears Hidden History and optionally closes all open Hidden tabs. */
+    fun handleClearHiddenData(closeTabs: Boolean) {}
+
+    /** Locks Hidden Space and returns to Normal browser mode. */
+    fun handleLockHiddenSpace() {}
+
     /** Called when cancelling private downloads confirmed. */
     fun onCloseAllPrivateTabsWarningConfirmed(private: Boolean)
 
@@ -253,6 +266,65 @@ class DefaultTabManagerController(
         openNewTab(isPrivate = true)
     }
 
+    override fun handleHiddenTabsFabClick() {
+        browsingModeManager.mode = BrowsingMode.Normal
+        HiddenSpaceStorage.isActiveInForeground = true
+        val newTabId = fenixBrowserUseCases.addNewHomepageTab(
+            private = false,
+            startLoading = false,
+            selectTab = true,
+            contextId = HiddenSpaceStorage.HIDDEN_CONTEXT_ID,
+            url = "about:blank",
+        )
+        handleNavigateToBrowser()
+        appStore.dispatch(AppAction.SearchAction.SearchStarted(newTabId))
+        TabsTray.closed.record(NoExtras())
+    }
+
+    override fun handleOpenHiddenUrl(url: String) {
+        browsingModeManager.mode = BrowsingMode.Normal
+        HiddenSpaceStorage.isActiveInForeground = true
+        fenixBrowserUseCases.loadUrlOrSearch(
+            searchTermOrURL = url,
+            newTab = true,
+            private = false,
+            contextId = HiddenSpaceStorage.HIDDEN_CONTEXT_ID,
+        )
+        handleNavigateToBrowser()
+        TabsTray.closed.record(NoExtras())
+    }
+
+    override fun handleClearHiddenData(closeTabs: Boolean) {
+        HiddenSpaceStorage.clearHistory(context)
+        if (closeTabs) {
+            val hiddenIds = browserStore.state.hiddenTabs.map { it.id }
+            if (hiddenIds.isNotEmpty()) {
+                tabsUseCases.removeTabs.invoke(ids = hiddenIds)
+            }
+        }
+        tabsTrayStore.dispatch(TabsTrayAction.UpdateHiddenHistoryCount(0))
+    }
+
+    override fun handleLockHiddenSpace() {
+        HiddenSpaceStorage.lock()
+        tabsTrayStore.dispatch(TabsTrayAction.UpdateHiddenLockStatus(false))
+        tabsTrayStore.dispatch(TabsTrayAction.PageSelected(Page.NormalTabs))
+        val selected = browserStore.state.selectedTab
+        if (selected != null && HiddenSpaceStorage.isHiddenContext(selected.contextId)) {
+            browsingModeManager.mode = BrowsingMode.Normal
+            val fallbackNormal = browserStore.state.normalTabs.maxByOrNull { it.lastAccess }
+            if (fallbackNormal != null) {
+                tabsUseCases.selectTab(fallbackNormal.id)
+            } else {
+                fenixBrowserUseCases.addNewHomepageTab(
+                    private = false,
+                    startLoading = false,
+                    selectTab = true,
+                )
+            }
+        }
+    }
+
     override fun handleSyncedTabsFabClick() {
         if (!tabsTrayStore.state.sync.isSyncing) {
             tabsTrayStore.dispatch(TabsTrayAction.SyncNow)
@@ -301,6 +373,7 @@ class DefaultTabManagerController(
             when (page) {
                 Page.NormalTabs -> TabsTray.normalModeTapped.record(NoExtras())
                 Page.PrivateTabs -> TabsTray.privateModeTapped.record(NoExtras())
+                Page.HiddenTabs -> Unit
                 Page.TabGroups -> TabsTray.tabGroupModeTapped.record(NoExtras())
                 Page.SyncedTabs -> TabsTray.syncedModeTapped.record(NoExtras())
             }
@@ -612,6 +685,8 @@ class DefaultTabManagerController(
         when {
             selected.isEmpty() && tabsTrayStore.state.mode.isSelect().not() -> {
                 TabsTray.openedExistingTab.record(TabsTray.OpenedExistingTabExtra(source ?: "unknown"))
+                val storeTab = browserStore.state.tabs.firstOrNull { it.id == tab.id }
+                HiddenSpaceStorage.isActiveInForeground = HiddenSpaceStorage.isUnlocked && HiddenSpaceStorage.isHiddenContext(storeTab?.contextId)
                 tabsUseCases.selectTab(tab.id)
                 val mode = BrowsingMode.fromBoolean(tab.private)
                 browsingModeManager.mode = mode

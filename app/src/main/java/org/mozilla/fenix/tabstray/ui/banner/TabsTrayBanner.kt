@@ -158,6 +158,7 @@ fun TabsTrayBanner(
                 selectedPage = state.selectedPage,
                 normalTabCount = state.normalTabsState.tabCount,
                 privateTabCount = state.privateBrowsing.tabs.size,
+                isHiddenUnlocked = state.hiddenBrowsing.isUnlocked,
                 shouldShowTabGroupsPage = state.config.tabGroupsEnabled,
                 tabGroupCount = state.tabGroupState.groups.size,
                 shouldShowTabGroupBadge = state.shouldShowTabGroupBadge,
@@ -230,6 +231,7 @@ private fun TabPageBanner(
     selectedPage: Page,
     normalTabCount: Int,
     privateTabCount: Int,
+    isHiddenUnlocked: Boolean = false,
     shouldShowTabGroupsPage: Boolean,
     tabGroupCount: Int,
     shouldShowTabGroupBadge: Boolean,
@@ -271,6 +273,7 @@ private fun TabPageBanner(
                 selectedPage = selectedPage,
                 normalTabCount = normalTabCount,
                 privateTabCount = privateTabCount,
+                isHiddenUnlocked = isHiddenUnlocked,
                 shouldShowTabGroupsPage = shouldShowTabGroupsPage,
                 tabGroupCount = tabGroupCount,
                 shouldShowTabGroupBadge = shouldShowTabGroupBadge,
@@ -288,6 +291,7 @@ private fun TabPageBannerTabs(
     selectedPage: Page,
     normalTabCount: Int,
     privateTabCount: Int,
+    isHiddenUnlocked: Boolean = false,
     shouldShowTabGroupsPage: Boolean,
     tabGroupCount: Int,
     shouldShowTabGroupBadge: Boolean,
@@ -335,6 +339,24 @@ private fun TabPageBannerTabs(
         TabCounter(
             tabCount = normalTabCount,
             showTabCount = hasTabDataLoaded,
+        )
+    }
+
+    BannerTab(
+        selected = selectedPage == Page.HiddenTabs,
+        testTag = TabsTrayTestTag.HIDDEN_TABS_PAGE_BUTTON,
+        contentDescription = stringResource(id = R.string.tabs_header_hidden_tabs_title),
+        onClick = { onTabPageIndicatorClicked(Page.HiddenTabs) },
+    ) {
+        Icon(
+            painter = painterResource(
+                if (isHiddenUnlocked) {
+                    iconsR.drawable.mozac_ic_lock_slash_24
+                } else {
+                    iconsR.drawable.mozac_ic_lock_24
+                },
+            ),
+            contentDescription = null,
         )
     }
 

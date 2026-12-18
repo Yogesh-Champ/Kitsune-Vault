@@ -22,6 +22,7 @@ import org.mozilla.fenix.components.menu.MenuItemProvider
 import org.mozilla.fenix.components.menu.MenuTarget
 import org.mozilla.fenix.components.menu.store.MenuAction
 import org.mozilla.fenix.components.usecases.FenixBrowserUseCases
+import mozilla.components.support.utils.HiddenSpaceStorage
 import org.mozilla.fenix.utils.Settings
 
 /**
@@ -49,6 +50,17 @@ class NewTabMenuItemProvider(
 
     override fun onEvent(event: MenuEvent, menu: MenuHost) {
         browsingModeManager.mode = BrowsingMode.Normal
+
+        if (HiddenSpaceStorage.isUnlocked && HiddenSpaceStorage.isActiveInForeground) {
+            fenixBrowserUseCases.addNewHomepageTab(
+                private = false,
+                startLoading = false,
+                selectTab = true,
+                contextId = HiddenSpaceStorage.HIDDEN_CONTEXT_ID,
+                url = "about:blank",
+            )
+            return
+        }
 
         if (settings.enableHomepageAsNewTab) {
             fenixBrowserUseCases.addNewHomepageTab(private = false)

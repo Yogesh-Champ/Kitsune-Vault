@@ -9,7 +9,10 @@ import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CoroutineScope
 import mozilla.components.browser.state.search.SearchEngine
 import mozilla.components.browser.state.state.searchEngines
+import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.concept.awesomebar.AwesomeBar
+import mozilla.components.support.utils.HiddenSpaceStorage
+import java.util.UUID
 import mozilla.components.concept.engine.Engine
 import mozilla.components.feature.awesomebar.provider.BookmarksStorageSuggestionProvider
 import mozilla.components.feature.awesomebar.provider.CombinedHistorySuggestionProvider
@@ -305,7 +308,35 @@ class SearchSuggestionsProvidersBuilder(
      *   metadata feature is enabled.
      */
     @VisibleForTesting
+    private fun getHiddenHistoryProvider(): AwesomeBar.SuggestionProvider =
+        object : AwesomeBar.SuggestionProvider {
+            override val id: String = UUID.randomUUID().toString()
+            override suspend fun onInputChanged(text: String): List<AwesomeBar.Suggestion> {
+                val query = text.trim().lowercase()
+                if (query.isEmpty() || !HiddenSpaceStorage.isUnlocked) return emptyList()
+                return HiddenSpaceStorage.getHistory()
+                    .filter {
+                        it.url.lowercase().contains(query) || it.title.lowercase().contains(query)
+                    }
+                    .take(METADATA_SUGGESTION_LIMIT)
+                    .mapIndexed { idx, entry ->
+                        AwesomeBar.Suggestion(
+                            provider = this,
+                            id = "${entry.url}#$idx",
+                            title = entry.title.ifBlank { entry.url },
+                            description = entry.url,
+                            score = Int.MAX_VALUE - idx,
+                            onSuggestionClicked = { loadUrlUseCase.invoke(entry.url) },
+                        )
+                    }
+            }
+        }
+
     internal fun getHistoryProvider(filter: SearchResultFilter? = null): AwesomeBar.SuggestionProvider {
+        val selectedTab = components.core.store.state.selectedTab
+        if (selectedTab != null && HiddenSpaceStorage.isHiddenContext(selectedTab.contextId)) {
+            return getHiddenHistoryProvider()
+        }
         return if (components.settings.historyMetadataUIFeature) {
             if (filter != null) {
                 CombinedHistorySuggestionProvider(

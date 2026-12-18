@@ -13,6 +13,9 @@ enum class Page {
     /** The page that displays private tabs. */
     PrivateTabs,
 
+    /** The page that displays locked Hidden Space tabs and isolated history. */
+    HiddenTabs,
+
     /** The page that displays Tab Groups. */
     TabGroups,
 
@@ -29,6 +32,7 @@ enum class Page {
             listOfNotNull(
                 PrivateTabs,
                 NormalTabs,
+                HiddenTabs,
                 TabGroups.takeIf { shouldShowTabGroupsPage },
                 SyncedTabs,
             )
@@ -43,7 +47,8 @@ enum class Page {
             return when {
                 position == 0 -> PrivateTabs
                 position == 1 -> NormalTabs
-                shouldShowTabGroupsPage && position == 2 -> TabGroups
+                position == 2 -> HiddenTabs
+                shouldShowTabGroupsPage && position == 3 -> TabGroups
                 else -> SyncedTabs
             }
         }
@@ -58,7 +63,8 @@ enum class Page {
             return when (page) {
                 PrivateTabs -> 0
                 NormalTabs -> 1
-                TabGroups -> if (shouldShowTabGroupsPage) 2 else 1
+                HiddenTabs -> 2
+                TabGroups -> if (shouldShowTabGroupsPage) 3 else 1
                 SyncedTabs -> visiblePages(shouldShowTabGroupsPage).lastIndex
             }
         }

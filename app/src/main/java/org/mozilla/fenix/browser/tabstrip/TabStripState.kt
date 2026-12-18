@@ -6,6 +6,8 @@ package org.mozilla.fenix.browser.tabstrip
 
 import android.graphics.Bitmap
 import mozilla.components.browser.state.selector.getNormalOrPrivateTabs
+import mozilla.components.browser.state.selector.hiddenTabs
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.browser.state.state.BrowserState
 import mozilla.components.browser.state.state.TabSessionState
@@ -82,7 +84,17 @@ internal fun BrowserState.toTabStripState(
             selectedTab?.content?.private == true
         }
 
-    val tabs = getNormalOrPrivateTabs(private = isPrivateMode)
+    val isHiddenMode =
+        !isSelectDisabled &&
+            HiddenSpaceStorage.isUnlocked &&
+            HiddenSpaceStorage.isHiddenContext(selectedTab?.contextId)
+
+    val tabs =
+        if (isHiddenMode) {
+            hiddenTabs
+        } else {
+            getNormalOrPrivateTabs(private = isPrivateMode)
+        }
 
     return TabStripState(
         tabs =

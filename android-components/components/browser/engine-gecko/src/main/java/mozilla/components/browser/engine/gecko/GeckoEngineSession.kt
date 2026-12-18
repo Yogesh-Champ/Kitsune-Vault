@@ -73,6 +73,7 @@ import mozilla.components.support.ktx.kotlin.sanitizeFileName
 import mozilla.components.support.ktx.kotlin.tryGetHostFromUrl
 import mozilla.components.support.utils.CertificateUtils
 import mozilla.components.support.utils.DownloadUtils
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.support.utils.DownloadUtils.RESPONSE_CODE_SUCCESS
 import mozilla.components.support.utils.DownloadUtils.makePdfContentDisposition
 import org.json.JSONObject
@@ -1457,6 +1458,16 @@ class GeckoEngineSession(
                     }
                 }
 
+                if (HiddenSpaceStorage.isHiddenContext(contextId)) {
+                    if (!HiddenSpaceStorage.shouldStoreUri(url)) {
+                        return GeckoResult.fromValue(false)
+                    }
+                    return scope.launchGeckoResult {
+                        HiddenSpaceStorage.recordVisit(url = url)
+                        true
+                    }
+                }
+
                 val delegate = settings.historyTrackingDelegate ?: return GeckoResult.fromValue(false)
 
                 // Check if the delegate wants this type of url.
@@ -1508,6 +1519,12 @@ class GeckoEngineSession(
             ): GeckoResult<BooleanArray>? {
                 if (privateMode) {
                     return GeckoResult.fromValue(null)
+                }
+
+                if (HiddenSpaceStorage.isHiddenContext(contextId)) {
+                    return scope.launchGeckoResult {
+                        HiddenSpaceStorage.getVisited(urls.toList()).toBooleanArray()
+                    }
                 }
 
                 val delegate = settings.historyTrackingDelegate ?: return GeckoResult.fromValue(null)
@@ -1633,14 +1650,22 @@ class GeckoEngineSession(
                 if (appRedirectUrl.isNullOrEmpty()) {
                     if (!privateMode) {
                         currentUrl?.let { url ->
-                            settings.historyTrackingDelegate?.let { delegate ->
-                                if (delegate.shouldStoreUri(url)) {
-                                    // NB: There's no guarantee that the title change will be processed by the
-                                    // delegate before the session is closed (and the corresponding coroutine
-                                    // job is cancelled). Observers will always be notified of the title
-                                    // change though.
+                            if (HiddenSpaceStorage.isHiddenContext(contextId)) {
+                                if (HiddenSpaceStorage.shouldStoreUri(url)) {
                                     scope.launch {
-                                        delegate.onTitleChanged(url, title ?: "")
+                                        HiddenSpaceStorage.updateTitle(url = url, title = title ?: "")
+                                    }
+                                }
+                            } else {
+                                settings.historyTrackingDelegate?.let { delegate ->
+                                    if (delegate.shouldStoreUri(url)) {
+                                        // NB: There's no guarantee that the title change will be processed by the
+                                        // delegate before the session is closed (and the corresponding coroutine
+                                        // job is cancelled). Observers will always be notified of the title
+                                        // change though.
+                                        scope.launch {
+                                            delegate.onTitleChanged(url, title ?: "")
+                                        }
                                     }
                                 }
                             }
@@ -1652,7 +1677,7 @@ class GeckoEngineSession(
             }
 
             override fun onPreviewImage(session: GeckoSession, previewImageUrl: String) {
-                if (!privateMode) {
+                if (!privateMode && !HiddenSpaceStorage.isHiddenContext(contextId)) {
                     currentUrl?.let { url ->
                         settings.historyTrackingDelegate?.let { delegate ->
                             if (delegate.shouldStoreUri(url)) {

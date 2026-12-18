@@ -142,6 +142,8 @@ class TabsTrayTelemetryMiddleware(private val nimbusEventStore: NimbusEventStore
             is TabsTrayAction.SyncedTabsHeaderToggled,
             TabsTrayAction.NavigateBackInvoked,
             is TabsTrayAction.UpdatePbmLockStatus,
+            is TabsTrayAction.UpdateHiddenLockStatus,
+            is TabsTrayAction.UpdateHiddenHistoryCount,
             TabsTrayAction.DismissInactiveTabsCFR,
             TabsTrayAction.DismissInactiveTabsAutoCloseDialog,
             TabsTrayAction.TabDragCancel,

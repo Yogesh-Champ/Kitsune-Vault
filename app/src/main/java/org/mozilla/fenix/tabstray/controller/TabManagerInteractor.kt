@@ -125,6 +125,10 @@ class DefaultTabManagerInteractor(private val controller: TabManagerController) 
         controller.handlePrivateTabsFabClick()
     }
 
+    override fun onHiddenTabsFabClicked() {
+        controller.handleHiddenTabsFabClick()
+    }
+
     override fun onSyncedTabsFabClicked() {
         controller.handleSyncedTabsFabClick()
     }

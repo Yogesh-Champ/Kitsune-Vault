@@ -40,7 +40,7 @@ class RecentlyClosedMiddleware(
                     // private tabs.
                     store.dispatch(
                         RecentlyClosedAction.AddClosedTabsAction(
-                            store.state.undoHistory.tabs.filter { tab -> !tab.state.private }
+                            store.state.undoHistory.tabs.filter { tab -> !tab.state.private && tab.state.contextId != "kitsune_hidden_space" }
                         )
                     )
                 }
@@ -52,7 +52,7 @@ class RecentlyClosedMiddleware(
                     // the clear call above.
                     store.dispatch(
                         RecentlyClosedAction.AddClosedTabsAction(
-                            store.state.undoHistory.tabs.filter { tab -> !tab.state.private }
+                            store.state.undoHistory.tabs.filter { tab -> !tab.state.private && tab.state.contextId != "kitsune_hidden_space" }
                         )
                     )
                 }

@@ -31,7 +31,9 @@ import mozilla.components.compose.browser.toolbar.store.BrowserToolbarStore
 import mozilla.components.compose.browser.toolbar.ui.BrowserToolbarQuery
 import mozilla.components.concept.awesomebar.AwesomeBar
 import mozilla.components.concept.engine.Engine
+import mozilla.components.browser.state.selector.selectedTab
 import mozilla.components.concept.engine.EngineSession.LoadUrlFlags
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.concept.engine.prompt.ShareData
 import mozilla.components.feature.search.SearchUseCases.SearchUseCase
 import mozilla.components.feature.session.SessionUseCases.LoadUrlUseCase
@@ -442,6 +444,10 @@ class FenixSearchMiddleware(
         accessPoint: String = SearchAccessPoint.DEFAULT,
     ) {
         navController.navigate(R.id.browserFragment)
+        val hiddenContext =
+            browserStore.state.selectedTab
+                ?.contextId
+                ?.takeIf { HiddenSpaceStorage.isHiddenContext(it) && HiddenSpaceStorage.isUnlocked }
         useCases.fenixBrowserUseCases.loadUrlOrSearch(
             searchTermOrURL = url,
             newTab = createNewTab,
@@ -450,6 +456,7 @@ class FenixSearchMiddleware(
             searchEngine = searchEngine,
             flags = flags,
             accessPoint = accessPoint,
+            contextId = hiddenContext,
         )
     }
 

@@ -10,6 +10,7 @@ import mozilla.components.lib.state.State
 import org.mozilla.fenix.tabgroups.TabGroupTelemetry
 import org.mozilla.fenix.tabstray.data.TabsTrayItem
 import org.mozilla.fenix.tabstray.navigation.TabManagerNavDestination
+import mozilla.components.support.utils.HiddenSpaceStorage
 import org.mozilla.fenix.tabstray.syncedtabs.SyncedTabsListItem
 
 @VisibleForTesting internal const val TAB_GROUP_ONBOARDING_IMPRESSION_LIMIT = 3
@@ -40,6 +41,7 @@ data class TabsTrayState(
     val normalTabsState: NormalTabsState = NormalTabsState(),
     val inactiveTabs: InactiveTabsState = InactiveTabsState(),
     val privateBrowsing: PrivateBrowsingState = PrivateBrowsingState(),
+    val hiddenBrowsing: HiddenBrowsingState = HiddenBrowsingState(),
     val tabGroupState: TabGroupState = TabGroupState(),
     val sync: SyncState = SyncState(),
     val config: TabsTrayConfig = TabsTrayConfig(),
@@ -159,6 +161,14 @@ data class TabsTrayState(
      * @property expandedSyncedTabs A list of booleans representing the expansion state of each device section.
      */
     @Immutable
+    data class HiddenBrowsingState(
+        val tabs: List<TabsTrayItem> = emptyList(),
+        val selectedItemIndex: Int = 0,
+        val isUnlocked: Boolean = HiddenSpaceStorage.isUnlocked,
+        val historyCount: Int = HiddenSpaceStorage.getHistory().size,
+    )
+
+    @Immutable
     data class SyncState(
         val isSignedIn: Boolean = false,
         val isSyncing: Boolean = false,
@@ -233,7 +243,7 @@ data class TabsTrayState(
 
     /** Whether the Tab Search button is visible. */
     val searchIconVisible: Boolean
-        get() = selectedPage != Page.SyncedTabs
+        get() = selectedPage != Page.SyncedTabs && !(selectedPage == Page.HiddenTabs && !hiddenBrowsing.isUnlocked)
 
     /** Whether the Tab Search button is enabled. */
     val searchIconEnabled: Boolean
@@ -241,6 +251,7 @@ data class TabsTrayState(
             when {
                 selectedPage == Page.NormalTabs && normalTabsState.items.isNotEmpty() -> true
                 selectedPage == Page.PrivateTabs && privateBrowsing.tabs.isNotEmpty() -> true
+                selectedPage == Page.HiddenTabs && hiddenBrowsing.isUnlocked && hiddenBrowsing.tabs.isNotEmpty() -> true
                 else -> false
             }
 
@@ -278,6 +289,7 @@ data class TabsTrayState(
             return when (selectedPage) {
                 Page.NormalTabs -> true
                 Page.PrivateTabs -> !privateBrowsing.isLocked
+                Page.HiddenTabs -> hiddenBrowsing.isUnlocked
                 Page.TabGroups -> config.homepageAsNewTabEnabled
                 Page.SyncedTabs -> true
             }

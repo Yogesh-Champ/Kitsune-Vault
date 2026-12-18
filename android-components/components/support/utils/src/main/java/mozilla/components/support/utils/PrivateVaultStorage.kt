@@ -14,8 +14,9 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
-import java.io.File
 import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
@@ -210,11 +211,12 @@ object PrivateVaultStorage {
                     out.flush()
                 }
             }
-            if (!tempFile.renameTo(targetFile)) {
-                tempFile.copyTo(targetFile, overwrite = true)
+            val resolvedTarget = normalizeExtensionFromContent(destDir, targetFile, tempFile)
+            if (!tempFile.renameTo(resolvedTarget)) {
+                tempFile.copyTo(resolvedTarget, overwrite = true)
                 tempFile.delete()
             }
-            targetFile
+            resolvedTarget
         }.onFailure {
             tempFile.delete()
         }
@@ -338,20 +340,135 @@ object PrivateVaultStorage {
     fun guessMimeType(file: File): String {
         if (file.isDirectory) return "inode/directory"
         val ext = file.extension.lowercase(Locale.US)
-        if (ext.isNotEmpty()) {
-            MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
-        }
-        return when (ext) {
+        val explicitMime = when (ext) {
+            "jpg", "jpeg", "jpe", "jfif" -> "image/jpeg"
+            "png", "apng" -> "image/png"
             "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "bmp", "dib" -> "image/bmp"
+            "heic", "heif", "hif" -> "image/heic"
             "avif" -> "image/avif"
+            "jxl" -> "image/jxl"
+            "ico" -> "image/x-icon"
             "svg" -> "image/svg+xml"
-            "pdf" -> "application/pdf"
-            "html", "htm" -> "text/html"
-            "mp4", "m4v" -> "video/mp4"
+            "mp4", "m4v", "f4v" -> "video/mp4"
+            "mov", "qt" -> "video/quicktime"
             "webm" -> "video/webm"
             "mkv" -> "video/x-matroska"
-            else -> "application/octet-stream"
+            "avi" -> "video/x-msvideo"
+            "3gp", "3gpp", "3g2" -> "video/3gpp"
+            "ts", "m2ts", "mts" -> "video/mp2t"
+            "flv" -> "video/x-flv"
+            "wmv", "asf" -> "video/x-ms-wmv"
+            "mpg", "mpeg", "mpe" -> "video/mpeg"
+            "ogv" -> "video/ogg"
+            "mp3" -> "audio/mpeg"
+            "m4a", "aac" -> "audio/mp4"
+            "wav" -> "audio/wav"
+            "ogg", "opus" -> "audio/ogg"
+            "flac" -> "audio/flac"
+            "pdf" -> "application/pdf"
+            "html", "htm" -> "text/html"
+            "txt", "log", "csv" -> "text/plain"
+            "json" -> "application/json"
+            "xml" -> "application/xml"
+            else -> null
         }
+        if (explicitMime != null) return explicitMime
+
+        if (ext.isNotEmpty() && ext !in GENERIC_BINARY_EXTENSIONS) {
+            val mapped = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            if (!mapped.isNullOrBlank() && mapped != "application/octet-stream") {
+                return mapped
+            }
+        }
+
+        return sniffMagicMimeType(file) ?: "application/octet-stream"
+    }
+
+    private val GENERIC_BINARY_EXTENSIONS = setOf("bin", "dat", "tmp", "part", "download", "file", "raw")
+
+    private fun normalizeExtensionFromContent(destDir: File, targetFile: File, tempFile: File): File {
+        val ext = targetFile.extension.lowercase(Locale.US)
+        if (ext.isNotEmpty() && ext !in GENERIC_BINARY_EXTENSIONS) return targetFile
+        val sniffedMime = sniffMagicMimeType(tempFile) ?: return targetFile
+        val inferredExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(sniffedMime)
+            ?: when (sniffedMime) {
+                "image/jpeg" -> "jpg"
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                "image/gif" -> "gif"
+                "image/heic" -> "heic"
+                "image/avif" -> "avif"
+                "video/mp4" -> "mp4"
+                "video/webm" -> "webm"
+                "video/x-matroska" -> "mkv"
+                "video/quicktime" -> "mov"
+                "application/pdf" -> "pdf"
+                else -> null
+            }
+        if (inferredExt.isNullOrBlank()) return targetFile
+        val base = if (ext.isNotEmpty()) targetFile.nameWithoutExtension else targetFile.name
+        return allocateUniqueFile(destDir, "$base.$inferredExt")
+    }
+
+    private fun sniffMagicMimeType(file: File): String? {
+        if (!file.isFile || file.length() < 4L) return null
+        val buf = ByteArray(384)
+        val read = runCatching {
+            FileInputStream(file).use { input -> input.read(buf) }
+        }.getOrDefault(0)
+        if (read < 4) return null
+
+        val b0 = buf[0].toInt() and 0xFF
+        val b1 = buf[1].toInt() and 0xFF
+        val b2 = buf[2].toInt() and 0xFF
+        val b3 = buf[3].toInt() and 0xFF
+
+        if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return "image/jpeg"
+        if (read >= 8 && b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47 &&
+            (buf[4].toInt() and 0xFF) == 0x0D && (buf[5].toInt() and 0xFF) == 0x0A
+        ) return "image/png"
+        if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38) return "image/gif"
+        if (b0 == 0x42 && b1 == 0x4D) return "image/bmp"
+
+        if (read >= 12 && b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46) {
+            val tag = String(buf, 8, 4, Charsets.US_ASCII)
+            if (tag == "WEBP") return "image/webp"
+            if (tag == "AVI ") return "video/x-msvideo"
+        }
+
+        if (b0 == 0x1A && b1 == 0x45 && b2 == 0xDF && b3 == 0xA3) {
+            val headerStr = String(buf, 0, minOf(read, 96), Charsets.ISO_8859_1).lowercase(Locale.US)
+            return if (headerStr.contains("webm")) "video/webm" else "video/x-matroska"
+        }
+
+        if (read >= 12 &&
+            buf[4] == 'f'.code.toByte() && buf[5] == 't'.code.toByte() &&
+            buf[6] == 'y'.code.toByte() && buf[7] == 'p'.code.toByte()
+        ) {
+            val majorBrand = String(buf, 8, 4, Charsets.US_ASCII).lowercase(Locale.US)
+            val allBrands = String(buf, 8, minOf(read - 8, 56), Charsets.US_ASCII).lowercase(Locale.US)
+            return when {
+                majorBrand == "avif" || majorBrand == "avis" || allBrands.contains("avif") -> "image/avif"
+                majorBrand in setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1", "heim", "heis") -> "image/heic"
+                majorBrand == "qt  " -> "video/quicktime"
+                majorBrand.startsWith("3gp") || majorBrand.startsWith("3g2") -> "video/3gpp"
+                majorBrand == "m4a " -> "audio/mp4"
+                else -> "video/mp4"
+            }
+        }
+
+        if (b0 == 0x46 && b1 == 0x4C && b2 == 0x56 && b3 == 0x01) return "video/x-flv"
+        if (read >= 8 && b0 == 0x30 && b1 == 0x26 && b2 == 0xB2 && b3 == 0x75) return "video/x-ms-wmv"
+        if (b0 == 0x00 && b1 == 0x00 && b2 == 0x01 && (b3 == 0xBA || b3 == 0xB3)) return "video/mpeg"
+        if (read >= 189 && b0 == 0x47 && (buf[188].toInt() and 0xFF) == 0x47) return "video/mp2t"
+        if (read >= 5 && String(buf, 0, 5, Charsets.US_ASCII) == "%PDF-") return "application/pdf"
+        val textHead = String(buf, 0, minOf(read, 64), Charsets.UTF_8).trimStart().lowercase(Locale.US)
+        if (textHead.startsWith("<svg") || (textHead.startsWith("<?xml") && textHead.contains("<svg"))) {
+            return "image/svg+xml"
+        }
+        return null
     }
 
     fun formatSize(bytes: Long): String {

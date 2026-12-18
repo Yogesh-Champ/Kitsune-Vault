@@ -98,6 +98,12 @@ sealed interface TabsTrayAction : Action {
     /** [TabsTrayAction] fired when the user requests to close all private tabs. */
     object CloseAllPrivateTabs : TabsTrayAction
 
+    /** Updates the Hidden Space unlock status in [TabsTrayState]. */
+    data class UpdateHiddenLockStatus(val isUnlocked: Boolean) : TabsTrayAction
+
+    /** Updates the Hidden History entry count in [TabsTrayState]. */
+    data class UpdateHiddenHistoryCount(val count: Int) : TabsTrayAction
+
     /** [TabsTrayAction] fired when the three-dot menu is displayed to the user. */
     object ThreeDotMenuShown : TabsTrayAction
 

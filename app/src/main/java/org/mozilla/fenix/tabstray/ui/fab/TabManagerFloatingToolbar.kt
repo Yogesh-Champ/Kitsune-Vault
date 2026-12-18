@@ -82,6 +82,7 @@ internal fun TabManagerFloatingToolbar(
     onAction: (TabsTrayAction) -> Unit,
     onOpenNewNormalTabClicked: () -> Unit,
     onOpenNewPrivateTabClicked: () -> Unit,
+    onOpenNewHiddenTabClicked: () -> Unit = {},
     onSyncedTabsFabClicked: () -> Unit,
     onTabSettingsClick: () -> Unit,
     onRecentlyClosedClick: () -> Unit,
@@ -138,6 +139,7 @@ internal fun TabManagerFloatingToolbar(
                     state = state,
                     onOpenNewNormalTabClicked = onOpenNewNormalTabClicked,
                     onOpenNewPrivateTabClicked = onOpenNewPrivateTabClicked,
+                    onOpenNewHiddenTabClicked = onOpenNewHiddenTabClicked,
                     onSyncedTabsFabClicked = onSyncedTabsFabClicked,
                     onTabGroupsFabClicked = {
                         onAction(TabGroupAction.NewTabGroupFabClicked)
@@ -247,6 +249,7 @@ internal fun FloatingToolbarFAB(
     state: TabsTrayState,
     onOpenNewNormalTabClicked: () -> Unit,
     onOpenNewPrivateTabClicked: () -> Unit,
+    onOpenNewHiddenTabClicked: () -> Unit = {},
     onSyncedTabsFabClicked: () -> Unit,
     onTabGroupsFabClicked: () -> Unit,
 ) {
@@ -274,6 +277,12 @@ internal fun FloatingToolbarFAB(
             icon = iconsR.drawable.mozac_ic_plus_24
             contentDescription = stringResource(id = R.string.add_private_tab)
             onClick = onOpenNewPrivateTabClicked
+        }
+
+        Page.HiddenTabs -> {
+            icon = iconsR.drawable.mozac_ic_plus_24
+            contentDescription = stringResource(id = R.string.add_hidden_tab)
+            onClick = onOpenNewHiddenTabClicked
         }
 
         Page.TabGroups -> {
@@ -451,6 +460,11 @@ private fun generateMenuItems(
             listOf(
                 recentlyClosedTabsItem,
                 tabSettingsItem,
+                deleteAllTabsItem,
+            )
+
+        selectedPage == Page.HiddenTabs ->
+            listOf(
                 deleteAllTabsItem,
             )
 

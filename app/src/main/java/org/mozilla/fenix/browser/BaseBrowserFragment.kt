@@ -28,15 +28,22 @@ import androidx.biometric.BiometricManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.view.isVisible
+import kotlinx.coroutines.flow.map
+import mozilla.components.concept.engine.utils.ABOUT_HOME_URL
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.content.getSystemService
 import androidx.core.text.HtmlCompat
 import androidx.core.view.OnApplyWindowInsetsListener
-import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
@@ -54,7 +61,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import mozilla.components.browser.state.action.ContentAction
@@ -258,6 +264,7 @@ import org.mozilla.fenix.tabgroups.strip.redux.TabGroupsStripMiddleware
 import org.mozilla.fenix.tabgroups.strip.redux.TabGroupsStripStore
 import org.mozilla.fenix.tabgroups.strip.redux.TabGroupsStripTelemetryMiddleware
 import org.mozilla.fenix.tabstray.ext.toDisplayTitle
+import mozilla.components.support.utils.HiddenSpaceStorage
 import org.mozilla.fenix.tabstray.redux.state.Page
 import org.mozilla.fenix.theme.FirefoxTheme
 import org.mozilla.fenix.theme.ThemeManager
@@ -356,6 +363,9 @@ abstract class BaseBrowserFragment :
     private val standardSnackbarErrorBinding = ViewBoundFeatureWrapper<StandardSnackbarErrorBinding>()
     private val ipProtectionWarningBinding = ViewBoundFeatureWrapper<IPProtectionWarningBinding>()
     private val browsingModeObserver = ViewBoundFeatureWrapper<BrowsingModeObserver>()
+    private var hiddenHomeOverlayView: ComposeView? = null
+    private val hiddenOverlayTopPx = mutableIntStateOf(0)
+    private val hiddenOverlayBottomPx = mutableIntStateOf(0)
 
     protected val summarizeToolbarCfrBinding = ViewBoundFeatureWrapper<SummarizeToolbarCFRBinding>()
 
@@ -449,6 +459,7 @@ abstract class BaseBrowserFragment :
         val profilerStartTime = requireComponents.core.engine.profiler?.getProfilerTime()
 
         initializeUI(view)
+        setupHiddenHomeOverlay()
 
         appLinksFeature.set(
             feature =
@@ -517,6 +528,50 @@ abstract class BaseBrowserFragment :
             profilerStartTime,
             "BaseBrowserFragment.onViewCreated",
         )
+    }
+
+
+    private fun setupHiddenHomeOverlay() {
+        if (customTabSessionId != null) return
+        val overlay = ComposeView(requireContext()).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                val store = requireComponents.core.store
+                val selectedTab by remember {
+                    store.stateFlow.map { it.selectedTab }
+                }.collectAsState(initial = store.state.selectedTab)
+                val isHiddenUnlocked by HiddenSpaceStorage.unlockedFlow.collectAsState()
+
+                val tab = selectedTab
+                val url = tab?.content?.url.orEmpty()
+                if (tab != null &&
+                    isHiddenUnlocked &&
+                    HiddenSpaceStorage.isHiddenContext(tab.contextId) &&
+                    (url.isBlank() || url == "about:blank" || url == ABOUT_HOME_URL)
+                ) {
+                    FirefoxTheme {
+                        HiddenSpaceHomeOverlay(
+                            topPaddingPx = hiddenOverlayTopPx.intValue,
+                            bottomPaddingPx = hiddenOverlayBottomPx.intValue,
+                            onSearchClick = {
+                                requireComponents.appStore.dispatch(AppAction.SearchAction.SearchStarted(tab.id))
+                            },
+                            onOpenUrl = { targetUrl ->
+                                requireComponents.useCases.sessionUseCases.loadUrl.invoke(targetUrl, tab.id)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        val coverIndex = binding.browserLayout.indexOfChild(binding.tabReloadCover)
+        val insertIndex = if (coverIndex >= 0) coverIndex + 1 else binding.browserLayout.childCount
+        binding.browserLayout.addView(
+            overlay,
+            insertIndex,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        hiddenHomeOverlayView = overlay
     }
 
     private fun initializeUI(view: View) {
@@ -1663,7 +1718,17 @@ abstract class BaseBrowserFragment :
                 showTabCounterButton = false,
                 hideWhenKeyboardShown = settings.shouldUseBottomTabStrip,
                 onAddTabClick = {
-                    if (settings.enableHomepageAsNewTab) {
+                    val selectedTab = requireComponents.core.store.state.selectedTab
+                    if (HiddenSpaceStorage.isUnlocked && HiddenSpaceStorage.isHiddenContext(selectedTab?.contextId)) {
+                        val newHiddenId = requireComponents.useCases.fenixBrowserUseCases.addNewHomepageTab(
+                            private = false,
+                            startLoading = false,
+                            selectTab = true,
+                            contextId = HiddenSpaceStorage.HIDDEN_CONTEXT_ID,
+                            url = "about:blank",
+                        )
+                        requireComponents.appStore.dispatch(AppAction.SearchAction.SearchStarted(newHiddenId))
+                    } else if (settings.enableHomepageAsNewTab) {
                         requireComponents.useCases.fenixBrowserUseCases.addNewHomepageTab(
                             private = appStore.state.mode.isPrivate
                         )
@@ -1677,16 +1742,26 @@ abstract class BaseBrowserFragment :
                     }
                 },
                 onLastTabClose = { isPrivate ->
-                    handleTabStripLastTabClosed(
-                        isHomepageAsNewTabEnabled = settings.enableHomepageAsNewTab,
-                        isLastTabClosedPrivate = isPrivate,
-                        navigateFromId = R.id.browserFragment,
-                        appStore = requireComponents.appStore,
-                        browsingMode = requireComponents.appStore.state.mode,
-                        navController = findNavController(),
-                    ) {
-                        requireComponents.appStore.dispatch(AppAction.TabStripAction.UpdateLastTabClosed(isPrivate))
-                        findNavController().navigate(BrowserFragmentDirections.actionGlobalHome())
+                    val isCurrentlyHidden =
+                        HiddenSpaceStorage.isUnlocked &&
+                            HiddenSpaceStorage.isHiddenContext(requireComponents.core.store.state.selectedTab?.contextId)
+                    if (isCurrentlyHidden) {
+                        findNavController().nav(
+                            R.id.browserFragment,
+                            NavGraphDirections.actionGlobalTabManagementFragment(page = Page.HiddenTabs),
+                        )
+                    } else {
+                        handleTabStripLastTabClosed(
+                            isHomepageAsNewTabEnabled = settings.enableHomepageAsNewTab,
+                            isLastTabClosedPrivate = isPrivate,
+                            navigateFromId = R.id.browserFragment,
+                            appStore = requireComponents.appStore,
+                            browsingMode = requireComponents.appStore.state.mode,
+                            navController = findNavController(),
+                        ) {
+                            requireComponents.appStore.dispatch(AppAction.TabStripAction.UpdateLastTabClosed(isPrivate))
+                            findNavController().navigate(BrowserFragmentDirections.actionGlobalHome())
+                        }
                     }
                 },
                 onSelectedTabClick = {},
@@ -1938,6 +2013,8 @@ abstract class BaseBrowserFragment :
         topToolbarHeight: Int,
         bottomToolbarHeight: Int,
     ) {
+        hiddenOverlayTopPx.intValue = topToolbarHeight
+        hiddenOverlayBottomPx.intValue = bottomToolbarHeight
         val context = requireContext()
 
         if (isToolbarDynamic(context) && webAppToolbarShouldBeVisible) {
@@ -1971,9 +2048,15 @@ abstract class BaseBrowserFragment :
                 R.id.browserFragment,
                 BrowserFragmentDirections.actionGlobalTabManagementFragment(
                     page =
-                        when (browsingMode) {
-                            BrowsingMode.Normal -> Page.NormalTabs
-                            BrowsingMode.Private -> Page.PrivateTabs
+                        if (HiddenSpaceStorage.isUnlocked &&
+                            HiddenSpaceStorage.isHiddenContext(requireComponents.core.store.state.selectedTab?.contextId)
+                        ) {
+                            Page.HiddenTabs
+                        } else {
+                            when (browsingMode) {
+                                BrowsingMode.Normal -> Page.NormalTabs
+                                BrowsingMode.Private -> Page.PrivateTabs
+                            }
                         }
                 ),
             )
@@ -2172,6 +2255,7 @@ abstract class BaseBrowserFragment :
     }
 
     private fun handleTabSelected(selectedTab: TabSessionState) {
+        HiddenSpaceStorage.isActiveInForeground = HiddenSpaceStorage.isUnlocked && HiddenSpaceStorage.isHiddenContext(selectedTab.contextId)
         if (browserInitialized) {
             view?.let {
                 fullScreenChanged(false)
@@ -2569,6 +2653,7 @@ abstract class BaseBrowserFragment :
         browserNavigationBar = null
         browserTabStrip = null
         blackScreenOverlay = null
+        hiddenHomeOverlayView = null
         _binding = null
     }
 
