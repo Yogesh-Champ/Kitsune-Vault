@@ -25,12 +25,15 @@ import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.URI
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -781,7 +784,6 @@ abstract class AbstractFetchDownloadService : Service() {
         downloadWithHttpClient: Boolean = false,
     ): CopyInChuckStatus {
         val data = ByteArray(CHUNK_SIZE)
-        val bufferedInput = if (inStream is BufferedInputStream) inStream else BufferedInputStream(inStream, CHUNK_SIZE)
         logger.debug(
             "starting copyInChunks ${downloadJobState.state.id}" +
                 " currentBytesCopied ${downloadJobState.state.currentBytesCopied}"
@@ -793,7 +795,7 @@ abstract class AbstractFetchDownloadService : Service() {
         while (getDownloadJobStatus(downloadJobState) == DOWNLOADING) {
             var bytesRead: Int
             try {
-                bytesRead = bufferedInput.read(data)
+                bytesRead = inStream.read(data)
             } catch (e: IOException) {
                 if (downloadWithHttpClient) {
                     throw e
@@ -1032,33 +1034,93 @@ abstract class AbstractFetchDownloadService : Service() {
     }
 
 
-    @Suppress("NestedBlockDepth", "TooGenericExceptionCaught", "LongMethod")
+    @Suppress("NestedBlockDepth", "TooGenericExceptionCaught", "LongMethod", "ReturnCount")
+    private fun openDirectHttpConnection(
+        initialUrl: String,
+        rangeHeader: String?,
+        referrerUrl: String?,
+        userAgent: String?,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+    ): HttpURLConnection? {
+        var currentUrl = initialUrl
+        var redirects = 0
+        while (redirects < MAX_REDIRECTS) {
+            val conn = (URI(currentUrl).toURL().openConnection() as? HttpURLConnection) ?: return null
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = connectTimeoutMs
+            conn.readTimeout = readTimeoutMs
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("Accept-Encoding", "identity")
+            userAgent?.let { conn.setRequestProperty("User-Agent", it) }
+            referrerUrl?.let { conn.setRequestProperty("Referer", it) }
+            rangeHeader?.let { conn.setRequestProperty("Range", it) }
+
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) return null
+                currentUrl = URI(currentUrl).resolve(loc).toString()
+                redirects++
+                continue
+            }
+            return conn
+        }
+        return null
+    }
+
+    @Suppress("NestedBlockDepth", "TooGenericExceptionCaught", "LongMethod", "ReturnCount", "CyclomaticComplexMethod")
     private fun tryPerformParallelVaultDownload(currentDownloadJobState: DownloadJobState): Boolean {
         val download = currentDownloadJobState.state
         val expectedLength = download.contentLength ?: 0L
-        val sanitizedUrl = download.url.sanitizeURL()
-        if (!PrivateVaultStorage.isVaultDirectory(context, download.directoryPath)) return false
-        if (!sanitizedUrl.startsWith("http://") && !sanitizedUrl.startsWith("https://")) return false
-        if (expectedLength < PARALLEL_MIN_SIZE_BYTES) return false
+        val candidateUrl = (download.response?.url?.takeIf {
+            it.startsWith("http://") || it.startsWith("https://")
+        } ?: download.url).sanitizeURL()
 
-        val probeResponse = runCatching {
-            httpClient.fetch(
-                Request(
-                    url = sanitizedUrl,
-                    headers = MutableHeaders(RANGE to "bytes=0-0"),
-                    private = download.private,
-                    referrerUrl = download.referrerUrl,
-                ),
+        if (!PrivateVaultStorage.isVaultDirectory(context, download.directoryPath)) return false
+        if (!candidateUrl.startsWith("http://") && !candidateUrl.startsWith("https://")) return false
+        if (expectedLength > 0L && expectedLength < PARALLEL_MIN_SIZE_BYTES) return false
+
+        val defaultUserAgent = "Mozilla/5.0 (Android 10; Mobile; rv:136.0) Gecko/136.0 Firefox/136.0"
+
+        val probeConn = runCatching {
+            openDirectHttpConnection(
+                initialUrl = candidateUrl,
+                rangeHeader = "bytes=0-0",
+                referrerUrl = download.referrerUrl,
+                userAgent = defaultUserAgent,
+                connectTimeoutMs = PROBE_TIMEOUT_MS,
+                readTimeoutMs = PROBE_TIMEOUT_MS,
             )
         }.getOrNull() ?: return false
 
-        val totalSize = probeResponse.use { resp ->
-            if (resp.status != PARTIAL_CONTENT_STATUS) return false
-            val range = parseContentRange(resp.headers) ?: return false
-            if (range.start != 0L) return false
-            range.totalLength ?: return false
+        val resolvedUrl: String
+        val totalSize: Long
+        try {
+            if (probeConn.responseCode != PARTIAL_CONTENT_STATUS) {
+                logger.debug("Parallel probe skipped: HTTP ${probeConn.responseCode}")
+                return false
+            }
+            val probeContentType = probeConn.contentType?.lowercase()?.trim().orEmpty()
+            val expectedContentType = download.contentType?.lowercase()?.trim().orEmpty()
+            if (probeContentType.startsWith("text/html") && !expectedContentType.startsWith("text/html")) {
+                logger.debug("Parallel probe returned HTML instead of $expectedContentType; using Gecko stream")
+                return false
+            }
+            val contentRangeHeader = probeConn.getHeaderField("Content-Range") ?: return false
+            val totalStr = contentRangeHeader.substringAfter('/', "").trim()
+            val parsedTotal = totalStr.toLongOrNull() ?: return false
+            if (parsedTotal < PARALLEL_MIN_SIZE_BYTES) return false
+            if (expectedLength > 0L && parsedTotal != expectedLength) {
+                logger.debug("Parallel probe size mismatch ($parsedTotal != $expectedLength); using Gecko stream")
+                return false
+            }
+            resolvedUrl = probeConn.url.toString()
+            totalSize = parsedTotal
+        } finally {
+            runCatching { probeConn.disconnect() }
         }
-        if (totalSize < PARALLEL_MIN_SIZE_BYTES) return false
 
         val vaultDir = PrivateVaultStorage.getVaultDir(context)
         val rawName = download.fileName?.takeIf { it.isNotBlank() } ?: "download_${download.id}"
@@ -1085,6 +1147,8 @@ abstract class AbstractFetchDownloadService : Service() {
         val failedFlag = AtomicBoolean(false)
         val latch = CountDownLatch(segmentCount)
         val executor = Executors.newFixedThreadPool(segmentCount)
+        val activeConns = Collections.newSetFromMap(ConcurrentHashMap<HttpURLConnection, Boolean>())
+        val startMs = SystemClock.elapsedRealtime()
 
         return try {
             RandomAccessFile(tempFile, "rw").use { it.setLength(totalSize) }
@@ -1093,46 +1157,50 @@ abstract class AbstractFetchDownloadService : Service() {
                 val segStart = i * segmentSize
                 val segEnd = if (i == segmentCount - 1) totalSize - 1 else (segStart + segmentSize - 1)
                 executor.execute {
+                    var segConn: HttpURLConnection? = null
                     try {
-                        val segReq = Request(
-                            url = sanitizedUrl,
-                            headers = MutableHeaders(RANGE to "bytes=$segStart-$segEnd"),
-                            private = download.private,
+                        segConn = openDirectHttpConnection(
+                            initialUrl = resolvedUrl,
+                            rangeHeader = "bytes=$segStart-$segEnd",
                             referrerUrl = download.referrerUrl,
+                            userAgent = defaultUserAgent,
+                            connectTimeoutMs = SEGMENT_CONNECT_TIMEOUT_MS,
+                            readTimeoutMs = SEGMENT_READ_TIMEOUT_MS,
                         )
-                        val segResp = httpClient.fetch(segReq)
-                        segResp.use { resp ->
-                            if (resp.status != PARTIAL_CONTENT_STATUS) {
-                                failedFlag.set(true)
-                                return@execute
-                            }
-                            resp.body.useStream { rawStream ->
-                                val bufStream = BufferedInputStream(rawStream, CHUNK_SIZE)
-                                RandomAccessFile(tempFile, "rw").use { raf ->
-                                    raf.seek(segStart)
-                                    val buffer = ByteArray(CHUNK_SIZE)
-                                    var remaining = (segEnd - segStart) + 1L
-                                    while (remaining > 0L &&
-                                        !failedFlag.get() &&
-                                        getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING
-                                    ) {
-                                        val toRead = minOf(buffer.size.toLong(), remaining).toInt()
-                                        val n = bufStream.read(buffer, 0, toRead)
-                                        if (n == -1) break
-                                        raf.write(buffer, 0, n)
-                                        remaining -= n
-                                        copiedAtomic.addAndGet(n.toLong())
-                                    }
-                                    if (remaining > 0L && getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING) {
-                                        failedFlag.set(true)
-                                    }
+                        if (segConn == null || segConn.responseCode != PARTIAL_CONTENT_STATUS) {
+                            failedFlag.set(true)
+                            return@execute
+                        }
+                        activeConns.add(segConn)
+                        segConn.inputStream.use { rawStream ->
+                            RandomAccessFile(tempFile, "rw").use { raf ->
+                                raf.seek(segStart)
+                                val buffer = ByteArray(CHUNK_SIZE)
+                                var remaining = (segEnd - segStart) + 1L
+                                while (remaining > 0L &&
+                                    !failedFlag.get() &&
+                                    getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING
+                                ) {
+                                    val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                                    val n = rawStream.read(buffer, 0, toRead)
+                                    if (n == -1) break
+                                    raf.write(buffer, 0, n)
+                                    remaining -= n
+                                    copiedAtomic.addAndGet(n.toLong())
+                                }
+                                if (remaining > 0L && getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING) {
+                                    failedFlag.set(true)
                                 }
                             }
                         }
                     } catch (t: Throwable) {
-                        logger.warn("Parallel segment $i failed", t)
+                        logger.warn("Parallel native segment $i failed", t)
                         failedFlag.set(true)
                     } finally {
+                        segConn?.let {
+                            activeConns.remove(it)
+                            runCatching { it.disconnect() }
+                        }
                         latch.countDown()
                     }
                 }
@@ -1142,8 +1210,9 @@ abstract class AbstractFetchDownloadService : Service() {
                 val copied = copiedAtomic.get()
                 currentDownloadJobState.currentBytesCopied = copied
                 updateDownloadState(currentDownloadJobState.state.copy(currentBytesCopied = copied))
-                if (getDownloadJobStatus(currentDownloadJobState) != DOWNLOADING) {
+                if (failedFlag.get() || getDownloadJobStatus(currentDownloadJobState) != DOWNLOADING) {
                     failedFlag.set(true)
+                    activeConns.forEach { runCatching { it.disconnect() } }
                     break
                 }
             }
@@ -1158,23 +1227,27 @@ abstract class AbstractFetchDownloadService : Service() {
                     tempFile.copyTo(finalFile, overwrite = true)
                     tempFile.delete()
                 }
+                val elapsed = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
+                logger.info("Parallel native download finished ${totalSize / 1024} KB in $elapsed ms")
                 currentDownloadJobState.currentBytesCopied = totalSize
                 currentDownloadJobState.state = currentDownloadJobState.state.copy(currentBytesCopied = totalSize)
                 updateDownloadState(currentDownloadJobState.state)
                 verifyDownload(currentDownloadJobState)
                 true
             } else {
+                activeConns.forEach { runCatching { it.disconnect() } }
                 tempFile.delete()
                 if (getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING) {
                     currentDownloadJobState.currentBytesCopied = 0L
                     performDownload(currentDownloadJobState, useHttpClient = true)
                     true
                 } else {
-                    false
+                    true
                 }
             }
         } catch (t: Throwable) {
-            logger.warn("Parallel Vault download fallback triggered", t)
+            logger.warn("Parallel native download fallback triggered", t)
+            activeConns.forEach { runCatching { it.disconnect() } }
             executor.shutdownNow()
             tempFile.delete()
             if (getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING) {
@@ -1187,9 +1260,13 @@ abstract class AbstractFetchDownloadService : Service() {
     }
 
     companion object {
-        private const val CHUNK_SIZE = 256 * 1024
-        private const val PARALLEL_MIN_SIZE_BYTES = 4L * 1024L * 1024L
-        private const val PARALLEL_CONNECTIONS = 6
+        private const val CHUNK_SIZE = 128 * 1024
+        private const val PARALLEL_MIN_SIZE_BYTES = 2L * 1024L * 1024L
+        private const val PARALLEL_CONNECTIONS = 4
+        private const val MAX_REDIRECTS = 5
+        private const val PROBE_TIMEOUT_MS = 6_000
+        private const val SEGMENT_CONNECT_TIMEOUT_MS = 8_000
+        private const val SEGMENT_READ_TIMEOUT_MS = 15_000
         private const val PARTIAL_CONTENT_STATUS = 206
         private const val OK_STATUS = 200
 
