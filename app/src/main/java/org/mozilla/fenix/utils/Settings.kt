@@ -2383,6 +2383,12 @@ class Settings(
                     (isTabStripEligible(appContext) || FxNimbus.features.tabStrip.value().allowOnAllDevices),
         )
 
+    var maskDeviceIdentity by
+        booleanPreference(
+            appContext.getPreferenceKey(R.string.pref_key_mask_device_identity),
+            default = true,
+        )
+
     var isDynamicToolbarEnabled by
         booleanPreference(
             appContext.getPreferenceKey(R.string.pref_key_dynamic_toolbar),

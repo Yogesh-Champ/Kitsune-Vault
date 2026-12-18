@@ -718,4 +718,7 @@
 
     <!--  Power Saving Mode  -->
     <string name="pref_key_last_known_power_save_mode" translatable="false">pref_key_last_known_power_save_mode</string>
+
+    <!--  Device Privacy Shield  -->
+    <string name="pref_key_mask_device_identity" translatable="false">pref_key_mask_device_identity</string>
 </resources>

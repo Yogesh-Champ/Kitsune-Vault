@@ -21,6 +21,7 @@ import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.mozilla.fenix.GleanMetrics.TrackingProtection
 import org.mozilla.fenix.R
+import org.mozilla.fenix.components.DevicePrivacyShield
 import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
 import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.ext.nav
@@ -117,6 +118,17 @@ class TrackingProtectionFragment : PreferenceFragmentCompat(), SystemInsetsPadde
                 R.string.preference_enhanced_tracking_protection_explanation_2,
                 getString(R.string.app_name),
             )
+
+        val preferenceMaskDevice = requirePreference<FenixSwitchPreference>(R.string.pref_key_mask_device_identity)
+        preferenceMaskDevice.isChecked = requireComponents.settings.maskDeviceIdentity
+        preferenceMaskDevice.setOnPreferenceChangeListener<Boolean> { preference, enabled ->
+            preference.context.components.settings.maskDeviceIdentity = enabled
+            with(preference.context.components) {
+                DevicePrivacyShield.apply(core.engine, enabled)
+                useCases.sessionUseCases.reload()
+            }
+            true
+        }
 
         val preferenceExceptions = requirePreference<Preference>(R.string.pref_key_tracking_protection_exceptions)
         preferenceExceptions.onPreferenceClickListener = exceptionsClickListener

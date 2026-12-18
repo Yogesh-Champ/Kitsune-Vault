@@ -261,6 +261,14 @@ class Core(
             }
         }
 
+        if (context.components.settings.maskDeviceIdentity) {
+            defaultSettings.fingerprintingProtection = true
+            defaultSettings.fingerprintingProtectionPrivateBrowsing = true
+            defaultSettings.baselineFingerprintingProtection = true
+            defaultSettings.fdlibmMathEnabled = true
+            defaultSettings.globalPrivacyControlEnabled = true
+        }
+
         GeckoEngine(
                 context = context,
                 defaultSettings = defaultSettings,
@@ -268,6 +276,7 @@ class Core(
             )
             .also {
                 WebCompatFeature.install(it)
+                DevicePrivacyShield.applyAsync(it, context.components.settings.maskDeviceIdentity)
             }
     }
 
