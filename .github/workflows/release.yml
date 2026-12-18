@@ -1,17 +1,22 @@
 name: Release
 
 on:
-  create:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   release-automation:
-    name: Build App
+    name: Build & Release Kitsune Vault
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          submodules: 'true'
           fetch-depth: 0
 
       - name: Setup Java
@@ -27,17 +32,15 @@ jobs:
         run: free -h
 
       - name: Create version name
-        run: echo "VERSION_NAME=$(git describe --tags HEAD)" >> $GITHUB_ENV
+        run: echo "VERSION_NAME=$(git describe --tags --always HEAD)" >> "$GITHUB_ENV"
 
       - name: Patch on the fly
         run: |
           ./automation/iceraven/patch_android_components.sh
           ./automation/iceraven/setup_venv.sh
 
-      - name: Relpace strings
+      - name: Fix Fenix string format specifiers
         run: |
-          sed -i 's/Firefox/Iceraven/g' app/src/*/res/values*/*strings.xml
-          sed -i '/about_content/s/Mozilla/@forkmaintainers/' app/src/*/res/values*/*strings.xml
           sed -i '/<string name="trackers_blocked_panel_categorical_num_trackers_blocked">/s/%s/%1$s/g; /<string name="trackers_blocked_panel_categorical_num_trackers_blocked">/s/%d/%2$d/g' app/src/*/res/values*/*strings.xml
 
       - name: Setup Gradle
@@ -49,7 +52,22 @@ jobs:
         run: |
           /usr/bin/time -v ./gradlew app:assembleForkRelease -PversionName=${{ env.VERSION_NAME }} --stacktrace --no-daemon
 
+      - name: Check signing secrets
+        env:
+          SIGNING_KEY: ${{ secrets.DEBUG_SIGNING_KEY }}
+          KEY_ALIAS: ${{ secrets.DEBUG_ALIAS }}
+          STORE_PW: ${{ secrets.DEBUG_KEY_STORE_PASSWORD }}
+          KEY_PW: ${{ secrets.DEBUG_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEY" ] && [ -n "$KEY_ALIAS" ] && [ -n "$STORE_PW" ] && [ -n "$KEY_PW" ]; then
+            echo "HAS_SIGNING_KEY=true" >> "$GITHUB_ENV"
+          else
+            echo "HAS_SIGNING_KEY=false" >> "$GITHUB_ENV"
+            echo "Signing secrets are not set; skipping APK signing step."
+          fi
+
       - name: Create signed APKs
+        if: env.HAS_SIGNING_KEY == 'true'
         uses: akliuxingyuan/sign-android-release@v2.0.1
         with:
           releaseDir: gradle/build/app/outputs/apk/forkRelease/
@@ -58,45 +76,30 @@ jobs:
           keyStorePassword: ${{ secrets.DEBUG_KEY_STORE_PASSWORD }}
           keyPassword: ${{ secrets.DEBUG_KEY_PASSWORD }}
 
-      - name: Create changelog
-        if: "contains(toJSON(github.event.ref_type), 'tag') && contains(toJSON(github.event.ref), 'iceraven')"
-        run: |
-          PREVIOUS_RELEASE_TAG=$(git tag --list iceraven-* --sort=-creatordate | tail -n+2 | head -n 1)
-          CURRENT_RELEASE_TAG=${{ github.event.ref }}
-          CURRENT_RELEASE_TAG_CAPITALIZE=${CURRENT_RELEASE_TAG^}
-          CURRENT_RELEASE_TAG_CAPITALIZE=$(echo $CURRENT_RELEASE_TAG_CAPITALIZE | tr '-' ' ')
-          echo "CURRENT_RELEASE_TAG_CAPITALIZE=${CURRENT_RELEASE_TAG_CAPITALIZE}" >> $GITHUB_ENV
-          FENIX_TAG=$(cat version.txt | tr -d '\n')
-
-          echo -e "## Release info\n" >> temp_changelog.md
-
-          echo '```' >> temp_changelog.md
-          echo "Iceraven: $(echo $CURRENT_RELEASE_TAG |  tr -d 'iceraven-')" >> temp_changelog.md
-          echo "Fenix: ${FENIX_TAG}" >> temp_changelog.md
-          echo -e '```\n' >> temp_changelog.md
-
-          echo -e "## News\n" >> temp_changelog.md
-
-          echo -e "## Change log\n" >> temp_changelog.md
-          echo "[${PREVIOUS_RELEASE_TAG}...${CURRENT_RELEASE_TAG}](https://github.com/${{ github.repository }}/compare/${PREVIOUS_RELEASE_TAG}...${CURRENT_RELEASE_TAG})" >> temp_changelog.md
-
-      - name: Rename APKs for Release
-        if: "contains(toJSON(github.event.ref_type), 'tag') && contains(toJSON(github.event.ref), 'iceraven')"
+      - name: Collect APKs
         run: |
           mkdir -p dist_apks
-          cp gradle/build/app/outputs/apk/forkRelease/app-arm64-v8a-forkRelease.apk dist_apks/${{ github.event.ref }}-arm64-v8a.apk
-          cp gradle/build/app/outputs/apk/forkRelease/app-armeabi-v7a-forkRelease.apk dist_apks/${{ github.event.ref }}-armeabi-v7a.apk
-          cp gradle/build/app/outputs/apk/forkRelease/app-x86_64-forkRelease.apk dist_apks/${{ github.event.ref }}-x86_64.apk
+          for f in gradle/build/app/outputs/apk/forkRelease/app-*-forkRelease*.apk; do
+            [ -e "$f" ] || continue
+            base=$(basename "$f")
+            cp "$f" "dist_apks/Kitsune-Vault-${VERSION_NAME}-${base#app-}"
+          done
+          ls -alh dist_apks/
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: kitsune-vault-release-${{ env.VERSION_NAME }}
+          path: dist_apks/*.apk
 
       - name: Release and Upload APKs
-        if: "contains(toJSON(github.event.ref_type), 'tag') && contains(toJSON(github.event.ref), 'iceraven')"
+        if: startsWith(github.ref, 'refs/tags/') && env.HAS_SIGNING_KEY == 'true'
         uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tag_name: ${{ github.event.ref }}
-          name: "${{ env.CURRENT_RELEASE_TAG_CAPITALIZE }}"
+          tag_name: ${{ github.ref_name }}
+          name: "Kitsune Vault ${{ github.ref_name }}"
           draft: false
           prerelease: false
-          body_path: temp_changelog.md
           files: dist_apks/*.apk
