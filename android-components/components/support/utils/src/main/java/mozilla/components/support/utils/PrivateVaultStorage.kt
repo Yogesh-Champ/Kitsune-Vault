@@ -15,12 +15,13 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.BufferedOutputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
 
 /**
- * Manages Iceraven's isolated private download vault inside [Context.getFilesDir].
+ * Manages Kitsune Vault's isolated private download vault inside [Context.getFilesDir].
  * Files saved here are hidden from Android's MediaStore and system Gallery unless
  * explicitly exported via [exportToGalleryOrDownloads].
  */
@@ -60,7 +61,9 @@ object PrivateVaultStorage {
         if (directoryPath.startsWith("content://")) return false
         val vaultDir = getVaultDir(context)
         return runCatching {
-            File(directoryPath).canonicalPath == vaultDir.canonicalPath
+            val targetCanonical = File(directoryPath).canonicalPath
+            val rootCanonical = vaultDir.canonicalPath
+            targetCanonical == rootCanonical || targetCanonical.startsWith(rootCanonical + File.separator)
         }.getOrElse {
             directoryPath.trimEnd('/') == vaultDir.absolutePath.trimEnd('/')
         }
@@ -76,31 +79,134 @@ object PrivateVaultStorage {
 
     fun listVaultFiles(context: Context, mimeFilter: Array<String>? = null): List<File> {
         val dir = getVaultDir(context)
-        val entries = dir.listFiles() ?: return emptyList()
-        return entries
-            .asSequence()
+        return dir.walkTopDown()
             .filter { it.isFile && !it.name.startsWith(".") && !it.name.endsWith(".part") }
             .filter { matchesMimeFilter(guessMimeType(it), mimeFilter) }
             .sortedByDescending { it.lastModified() }
             .toList()
     }
 
-    fun importUriToVault(context: Context, sourceUri: Uri): Result<File> {
+    fun listDirectoryItems(
+        context: Context,
+        directory: File,
+        mimeFilter: Array<String>? = null,
+    ): List<File> {
+        val appContext = context.applicationContext
+        val rootDir = getVaultDir(appContext)
+        val targetDir = if (isInsideOrRootVault(appContext, directory) && directory.isDirectory) {
+            directory
+        } else {
+            rootDir
+        }
+        val entries = targetDir.listFiles() ?: return emptyList()
+        val folders = entries
+            .filter { it.isDirectory && !it.name.startsWith(".") }
+            .sortedBy { it.name.lowercase(Locale.US) }
+        val files = entries
+            .filter { it.isFile && !it.name.startsWith(".") && !it.name.endsWith(".part") }
+            .filter { matchesMimeFilter(guessMimeType(it), mimeFilter) }
+            .sortedByDescending { it.lastModified() }
+        return folders + files
+    }
+
+    fun listAllFolders(context: Context): List<File> {
+        val root = getVaultDir(context.applicationContext)
+        val subdirs = root.walkTopDown()
+            .filter { it.isDirectory && !it.name.startsWith(".") && it.canonicalPath != root.canonicalPath }
+            .sortedBy { it.relativeTo(root).path.lowercase(Locale.US) }
+            .toList()
+        return listOf(root) + subdirs
+    }
+
+    fun createVaultFolder(context: Context, parentDir: File, folderNameInput: String): Result<File> {
+        val appContext = context.applicationContext
+        val root = getVaultDir(appContext)
+        val targetParent = if (isInsideOrRootVault(appContext, parentDir) && parentDir.isDirectory) {
+            parentDir
+        } else {
+            root
+        }
+        val cleanName = sanitizeFileName(folderNameInput)
+        if (cleanName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Folder name cannot be empty"))
+        }
+        val newFolder = File(targetParent, cleanName)
+        if (newFolder.exists()) {
+            return Result.failure(IOException("A folder or file named \"$cleanName\" already exists"))
+        }
+        return if (newFolder.mkdir()) {
+            val nomedia = File(newFolder, ".nomedia")
+            if (!nomedia.exists()) {
+                runCatching { nomedia.createNewFile() }
+            }
+            Result.success(newFolder)
+        } else {
+            Result.failure(IOException("Unable to create folder"))
+        }
+    }
+
+    fun moveVaultItem(context: Context, item: File, targetDir: File): Result<File> {
+        val appContext = context.applicationContext
+        if (!isInsideVault(appContext, item) || !item.exists()) {
+            return Result.failure(IOException("Item not found in Private Vault"))
+        }
+        if (!isInsideOrRootVault(appContext, targetDir) || !targetDir.isDirectory) {
+            return Result.failure(IOException("Invalid destination folder"))
+        }
+        val itemCanonical = runCatching { item.canonicalPath }.getOrNull()
+        val targetCanonical = runCatching { targetDir.canonicalPath }.getOrNull()
+        if (itemCanonical == null || targetCanonical == null) {
+            return Result.failure(IOException("Unable to resolve vault path"))
+        }
+        if (item.isDirectory &&
+            (targetCanonical == itemCanonical || targetCanonical.startsWith(itemCanonical + File.separator))
+        ) {
+            return Result.failure(IllegalArgumentException("Cannot move a folder into itself"))
+        }
+        if (item.parentFile?.canonicalPath == targetCanonical) {
+            return Result.success(item)
+        }
+        val dest = allocateUniqueFile(targetDir, item.name)
+        if (item.renameTo(dest)) {
+            return Result.success(dest)
+        }
+        return runCatching {
+            if (item.isDirectory) {
+                item.copyRecursively(dest, overwrite = false)
+                item.deleteRecursively()
+            } else {
+                item.copyTo(dest, overwrite = false)
+                item.delete()
+            }
+            dest
+        }
+    }
+
+    fun importUriToVault(
+        context: Context,
+        sourceUri: Uri,
+        targetDir: File = getVaultDir(context.applicationContext),
+    ): Result<File> {
         val appContext = context.applicationContext
         val resolver = appContext.contentResolver
-        val vaultDir = getVaultDir(appContext)
+        val rootDir = getVaultDir(appContext)
+        val destDir = if (isInsideOrRootVault(appContext, targetDir) && targetDir.isDirectory) {
+            targetDir
+        } else {
+            rootDir
+        }
 
         val mimeType = resolver.getType(sourceUri)
         val displayName = resolveDisplayName(appContext, sourceUri, mimeType)
-        val targetFile = allocateUniqueFile(vaultDir, displayName)
-        val tempFile = File(vaultDir, "${targetFile.name}.part")
+        val targetFile = allocateUniqueFile(destDir, displayName)
+        val tempFile = File(destDir, "${targetFile.name}.part")
 
         return runCatching {
             val input = resolver.openInputStream(sourceUri)
                 ?: throw IOException("Unable to open selected file")
             input.use { stream ->
-                FileOutputStream(tempFile).use { out ->
-                    stream.copyTo(out)
+                BufferedOutputStream(FileOutputStream(tempFile), 512 * 1024).use { out ->
+                    stream.copyTo(out, 256 * 1024)
                     out.flush()
                 }
             }
@@ -116,7 +222,7 @@ object PrivateVaultStorage {
 
     fun exportToGalleryOrDownloads(context: Context, file: File): Result<Uri> {
         val appContext = context.applicationContext
-        if (!isInsideVault(appContext, file) || !file.exists()) {
+        if (!isInsideVault(appContext, file) || !file.exists() || file.isDirectory) {
             return Result.failure(IOException("File not found in Private Vault"))
         }
 
@@ -130,10 +236,10 @@ object PrivateVaultStorage {
                 val (collection, relativePath) = when {
                     isImage ->
                         MediaStore.Images.Media.EXTERNAL_CONTENT_URI to
-                            "${Environment.DIRECTORY_PICTURES}/Iceraven"
+                            "${Environment.DIRECTORY_PICTURES}/KitsuneVault"
                     isVideo ->
                         MediaStore.Video.Media.EXTERNAL_CONTENT_URI to
-                            "${Environment.DIRECTORY_MOVIES}/Iceraven"
+                            "${Environment.DIRECTORY_MOVIES}/KitsuneVault"
                     else ->
                         MediaStore.Downloads.EXTERNAL_CONTENT_URI to
                             Environment.DIRECTORY_DOWNLOADS
@@ -167,11 +273,11 @@ object PrivateVaultStorage {
                 val baseDir = when {
                     isImage -> File(
                         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                        "Iceraven",
+                        "KitsuneVault",
                     )
                     isVideo -> File(
                         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                        "Iceraven",
+                        "KitsuneVault",
                     )
                     else -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 }
@@ -193,31 +299,44 @@ object PrivateVaultStorage {
 
     fun renameVaultFile(context: Context, file: File, newNameInput: String): Result<File> {
         val appContext = context.applicationContext
-        val vaultDir = getVaultDir(appContext)
         if (!isInsideVault(appContext, file) || !file.exists()) {
-            return Result.failure(IOException("File not found in Private Vault"))
+            return Result.failure(IOException("Item not found in Private Vault"))
         }
         val clean = sanitizeFileName(newNameInput)
         if (clean.isBlank()) {
-            return Result.failure(IllegalArgumentException("File name cannot be empty"))
+            return Result.failure(IllegalArgumentException("Name cannot be empty"))
         }
-        val oldExt = file.extension
-        val finalName = if (clean.contains('.') || oldExt.isBlank()) clean else "$clean.$oldExt"
+        val finalName = if (file.isDirectory) {
+            clean
+        } else {
+            val oldExt = file.extension
+            if (clean.contains('.') || oldExt.isBlank()) clean else "$clean.$oldExt"
+        }
         if (finalName == file.name) return Result.success(file)
-        val target = allocateUniqueFile(vaultDir, finalName)
+        val parentDir = file.parentFile ?: getVaultDir(appContext)
+        val target = if (file.isDirectory) {
+            val candidate = File(parentDir, finalName)
+            if (candidate.exists()) {
+                return Result.failure(IOException("A folder or file named \"$finalName\" already exists"))
+            }
+            candidate
+        } else {
+            allocateUniqueFile(parentDir, finalName)
+        }
         return if (file.renameTo(target)) {
             Result.success(target)
         } else {
-            Result.failure(IOException("Unable to rename file"))
+            Result.failure(IOException("Unable to rename item"))
         }
     }
 
     fun deleteVaultFile(context: Context, file: File): Boolean {
         if (!isInsideVault(context.applicationContext, file)) return false
-        return file.delete()
+        return if (file.isDirectory) file.deleteRecursively() else file.delete()
     }
 
     fun guessMimeType(file: File): String {
+        if (file.isDirectory) return "inode/directory"
         val ext = file.extension.lowercase(Locale.US)
         if (ext.isNotEmpty()) {
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
@@ -249,6 +368,12 @@ object PrivateVaultStorage {
         val vaultCanonical = runCatching { getVaultDir(context).canonicalPath }.getOrNull() ?: return false
         val fileCanonical = runCatching { file.canonicalPath }.getOrNull() ?: return false
         return fileCanonical.startsWith(vaultCanonical + File.separator)
+    }
+
+    private fun isInsideOrRootVault(context: Context, dir: File): Boolean {
+        val vaultCanonical = runCatching { getVaultDir(context).canonicalPath }.getOrNull() ?: return false
+        val dirCanonical = runCatching { dir.canonicalPath }.getOrNull() ?: return false
+        return dirCanonical == vaultCanonical || dirCanonical.startsWith(vaultCanonical + File.separator)
     }
 
     private fun resolveDisplayName(context: Context, uri: Uri, mimeType: String?): String {

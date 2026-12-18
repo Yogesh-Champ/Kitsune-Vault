@@ -16,6 +16,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Build.VERSION.SDK_INT
 import android.os.IBinder
+import android.os.SystemClock
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.annotation.ColorRes
@@ -24,10 +25,17 @@ import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -67,7 +75,6 @@ import mozilla.components.feature.downloads.filewriter.DownloadFileWriter
 import mozilla.components.support.base.android.NotificationsDelegate
 import mozilla.components.support.base.log.logger.Logger
 import mozilla.components.support.ktx.kotlin.sanitizeURL
-import mozilla.components.support.ktx.kotlinx.coroutines.throttleLatest
 import mozilla.components.support.utils.DateTimeProvider
 import mozilla.components.support.utils.DefaultDateTimeProvider
 import mozilla.components.support.utils.DownloadFileUtils
@@ -692,6 +699,13 @@ abstract class AbstractFetchDownloadService : Service() {
         val download = currentDownloadJobState.state
         val isResumingDownload = currentDownloadJobState.currentBytesCopied > 0L
 
+        if (!isResumingDownload &&
+            !useHttpClient &&
+            tryPerformParallelVaultDownload(currentDownloadJobState)
+        ) {
+            return
+        }
+
         val headers = buildDownloadRequestHeaders(currentDownloadJobState, download, isResumingDownload)
         if (headers == null) {
             verifyDownload(currentDownloadJobState)
@@ -767,26 +781,19 @@ abstract class AbstractFetchDownloadService : Service() {
         downloadWithHttpClient: Boolean = false,
     ): CopyInChuckStatus {
         val data = ByteArray(CHUNK_SIZE)
+        val bufferedInput = if (inStream is BufferedInputStream) inStream else BufferedInputStream(inStream, CHUNK_SIZE)
         logger.debug(
             "starting copyInChunks ${downloadJobState.state.id}" +
                 " currentBytesCopied ${downloadJobState.state.currentBytesCopied}"
         )
 
-        val throttleUpdateDownload =
-            throttleLatest<Long>(
-                PROGRESS_UPDATE_INTERVAL,
-                coroutineScope = ioScope,
-            ) { copiedBytes ->
-                val newState = downloadJobState.state.copy(currentBytesCopied = copiedBytes)
-                updateDownloadState(newState)
-            }
-
+        var lastProgressUpdateMs = 0L
         var isInStreamClosed = false
         // To ensure that we copy all files (even ones that don't have fileSize, we must NOT check < fileSize
         while (getDownloadJobStatus(downloadJobState) == DOWNLOADING) {
             var bytesRead: Int
             try {
-                bytesRead = inStream.read(data)
+                bytesRead = bufferedInput.read(data)
             } catch (e: IOException) {
                 if (downloadWithHttpClient) {
                     throw e
@@ -799,11 +806,18 @@ abstract class AbstractFetchDownloadService : Service() {
                 break
             }
             downloadJobState.currentBytesCopied += bytesRead
-
-            throttleUpdateDownload(downloadJobState.currentBytesCopied)
-
             outStream.write(data, 0, bytesRead)
+
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastProgressUpdateMs >= PROGRESS_UPDATE_INTERVAL) {
+                lastProgressUpdateMs = now
+                val copiedBytes = downloadJobState.currentBytesCopied
+                ioScope.launch {
+                    updateDownloadState(downloadJobState.state.copy(currentBytesCopied = copiedBytes))
+                }
+            }
         }
+        runCatching { outStream.flush() }
         if (isInStreamClosed) {
             // In cases where [download.response] is available and users with slow
             // networks start a download but quickly press pause and then resume
@@ -1017,8 +1031,165 @@ abstract class AbstractFetchDownloadService : Service() {
         }
     }
 
+
+    @Suppress("NestedBlockDepth", "TooGenericExceptionCaught", "LongMethod")
+    private fun tryPerformParallelVaultDownload(currentDownloadJobState: DownloadJobState): Boolean {
+        val download = currentDownloadJobState.state
+        val expectedLength = download.contentLength ?: 0L
+        val sanitizedUrl = download.url.sanitizeURL()
+        if (!PrivateVaultStorage.isVaultDirectory(context, download.directoryPath)) return false
+        if (!sanitizedUrl.startsWith("http://") && !sanitizedUrl.startsWith("https://")) return false
+        if (expectedLength < PARALLEL_MIN_SIZE_BYTES) return false
+
+        val probeResponse = runCatching {
+            httpClient.fetch(
+                Request(
+                    url = sanitizedUrl,
+                    headers = MutableHeaders(RANGE to "bytes=0-0"),
+                    private = download.private,
+                    referrerUrl = download.referrerUrl,
+                ),
+            )
+        }.getOrNull() ?: return false
+
+        val totalSize = probeResponse.use { resp ->
+            if (resp.status != PARTIAL_CONTENT_STATUS) return false
+            val range = parseContentRange(resp.headers) ?: return false
+            if (range.start != 0L) return false
+            range.totalLength ?: return false
+        }
+        if (totalSize < PARALLEL_MIN_SIZE_BYTES) return false
+
+        val vaultDir = PrivateVaultStorage.getVaultDir(context)
+        val rawName = download.fileName?.takeIf { it.isNotBlank() } ?: "download_${download.id}"
+        val uniqueName = downloadFileUtils.uniqueFileName(
+            directoryPath = vaultDir.absolutePath,
+            fileName = rawName,
+        )
+        val updatedState = download.copy(
+            fileName = uniqueName,
+            contentLength = totalSize,
+            currentBytesCopied = 0L,
+            response = null,
+        )
+        runCatching { download.response?.close() }
+        currentDownloadJobState.state = updatedState
+        currentDownloadJobState.currentBytesCopied = 0L
+        updateDownloadState(updatedState)
+
+        val finalFile = File(vaultDir, uniqueName)
+        val tempFile = File(vaultDir, ".dl_part_${System.currentTimeMillis()}_$uniqueName")
+        val segmentCount = PARALLEL_CONNECTIONS
+        val segmentSize = totalSize / segmentCount
+        val copiedAtomic = AtomicLong(0L)
+        val failedFlag = AtomicBoolean(false)
+        val latch = CountDownLatch(segmentCount)
+        val executor = Executors.newFixedThreadPool(segmentCount)
+
+        return try {
+            RandomAccessFile(tempFile, "rw").use { it.setLength(totalSize) }
+
+            for (i in 0 until segmentCount) {
+                val segStart = i * segmentSize
+                val segEnd = if (i == segmentCount - 1) totalSize - 1 else (segStart + segmentSize - 1)
+                executor.execute {
+                    try {
+                        val segReq = Request(
+                            url = sanitizedUrl,
+                            headers = MutableHeaders(RANGE to "bytes=$segStart-$segEnd"),
+                            private = download.private,
+                            referrerUrl = download.referrerUrl,
+                        )
+                        val segResp = httpClient.fetch(segReq)
+                        segResp.use { resp ->
+                            if (resp.status != PARTIAL_CONTENT_STATUS) {
+                                failedFlag.set(true)
+                                return@execute
+                            }
+                            resp.body.useStream { rawStream ->
+                                val bufStream = BufferedInputStream(rawStream, CHUNK_SIZE)
+                                RandomAccessFile(tempFile, "rw").use { raf ->
+                                    raf.seek(segStart)
+                                    val buffer = ByteArray(CHUNK_SIZE)
+                                    var remaining = (segEnd - segStart) + 1L
+                                    while (remaining > 0L &&
+                                        !failedFlag.get() &&
+                                        getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING
+                                    ) {
+                                        val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                                        val n = bufStream.read(buffer, 0, toRead)
+                                        if (n == -1) break
+                                        raf.write(buffer, 0, n)
+                                        remaining -= n
+                                        copiedAtomic.addAndGet(n.toLong())
+                                    }
+                                    if (remaining > 0L && getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING) {
+                                        failedFlag.set(true)
+                                    }
+                                }
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        logger.warn("Parallel segment $i failed", t)
+                        failedFlag.set(true)
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+            }
+
+            while (!latch.await(PROGRESS_UPDATE_INTERVAL, TimeUnit.MILLISECONDS)) {
+                val copied = copiedAtomic.get()
+                currentDownloadJobState.currentBytesCopied = copied
+                updateDownloadState(currentDownloadJobState.state.copy(currentBytesCopied = copied))
+                if (getDownloadJobStatus(currentDownloadJobState) != DOWNLOADING) {
+                    failedFlag.set(true)
+                    break
+                }
+            }
+
+            executor.shutdownNow()
+
+            if (!failedFlag.get() &&
+                getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING &&
+                copiedAtomic.get() == totalSize
+            ) {
+                if (!tempFile.renameTo(finalFile)) {
+                    tempFile.copyTo(finalFile, overwrite = true)
+                    tempFile.delete()
+                }
+                currentDownloadJobState.currentBytesCopied = totalSize
+                currentDownloadJobState.state = currentDownloadJobState.state.copy(currentBytesCopied = totalSize)
+                updateDownloadState(currentDownloadJobState.state)
+                verifyDownload(currentDownloadJobState)
+                true
+            } else {
+                tempFile.delete()
+                if (getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING) {
+                    currentDownloadJobState.currentBytesCopied = 0L
+                    performDownload(currentDownloadJobState, useHttpClient = true)
+                    true
+                } else {
+                    false
+                }
+            }
+        } catch (t: Throwable) {
+            logger.warn("Parallel Vault download fallback triggered", t)
+            executor.shutdownNow()
+            tempFile.delete()
+            if (getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING) {
+                currentDownloadJobState.currentBytesCopied = 0L
+                false
+            } else {
+                true
+            }
+        }
+    }
+
     companion object {
-        private const val CHUNK_SIZE = 32 * 1024
+        private const val CHUNK_SIZE = 256 * 1024
+        private const val PARALLEL_MIN_SIZE_BYTES = 4L * 1024L * 1024L
+        private const val PARALLEL_CONNECTIONS = 6
         private const val PARTIAL_CONTENT_STATUS = 206
         private const val OK_STATUS = 200
 

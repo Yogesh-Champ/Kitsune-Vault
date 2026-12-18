@@ -16,6 +16,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -295,7 +296,7 @@ class DefaultDownloadFileWriter(
         PrivateVaultStorage.getVaultDir(context)
         val file = File(download.filePath)
         createDirectoryIfNeeded(file.parentFile)
-        FileOutputStream(file, append).use(block)
+        BufferedOutputStream(FileOutputStream(file, append), 512 * 1024).use(block)
     }
 
     @VisibleForTesting
@@ -306,7 +307,7 @@ class DefaultDownloadFileWriter(
     ) {
         val file = File(download.filePath)
         createDirectoryIfNeeded(file.parentFile)
-        FileOutputStream(file, append).use(block)
+        BufferedOutputStream(FileOutputStream(file, append), 512 * 1024).use(block)
         MediaScannerConnection.scanFile(
             context,
             arrayOf(file.absolutePath),
