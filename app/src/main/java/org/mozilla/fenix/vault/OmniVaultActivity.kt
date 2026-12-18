@@ -11,7 +11,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -21,15 +23,28 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.text.format.DateUtils
 import android.util.LruCache
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.VideoView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,21 +56,27 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +88,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -76,8 +99,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -86,15 +111,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import mozilla.components.support.utils.PrivateVaultStorage
 import mozilla.components.ui.icons.R as iconsR
@@ -117,6 +152,7 @@ data class VaultEntry(
 ) {
     val isImage: Boolean get() = mimeType.startsWith("image/")
     val isVideo: Boolean get() = mimeType.startsWith("video/")
+    val isMedia: Boolean get() = isImage || isVideo
     val isPdf: Boolean get() = mimeType == "application/pdf"
     val isDoc: Boolean
         get() = isPdf || mimeType.startsWith("text/") ||
@@ -136,6 +172,54 @@ data class VaultEntry(
         }
 }
 
+private object VaultBitmapHelper {
+    fun decodeSampledOrientedImage(file: File, targetSize: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= targetSize &&
+            bounds.outHeight / (sample * 2) >= targetSize
+        ) {
+            sample *= 2
+        }
+        val raw = BitmapFactory.decodeFile(
+            file.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: return null
+
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return raw
+        }
+        return runCatching {
+            val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+            if (rotated !== raw) raw.recycle()
+            rotated
+        }.getOrDefault(raw)
+    }
+}
+
 private object VaultThumbCache {
     private val cache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -149,7 +233,7 @@ private object VaultThumbCache {
         val bmp = withContext(Dispatchers.IO) {
             runCatching {
                 when {
-                    entry.isImage -> decodeSampledImage(entry.file, 260)
+                    entry.isImage -> VaultBitmapHelper.decodeSampledOrientedImage(entry.file, 260)
                     entry.isVideo -> decodeVideoFrame(entry.file)
                     entry.isPdf -> decodePdfFirstPage(entry.file, 260)
                     else -> null
@@ -164,22 +248,6 @@ private object VaultThumbCache {
     fun invalidate(file: File) {
         val prefix = file.absolutePath + ":"
         cache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { cache.remove(it) }
-    }
-
-    private fun decodeSampledImage(file: File, targetSize: Int): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= targetSize &&
-            bounds.outHeight / (sample * 2) >= targetSize
-        ) {
-            sample *= 2
-        }
-        return BitmapFactory.decodeFile(
-            file.absolutePath,
-            BitmapFactory.Options().apply { inSampleSize = sample },
-        )
     }
 
     private fun decodeVideoFrame(file: File): Bitmap? {
@@ -213,7 +281,7 @@ private object VaultThumbCache {
 }
 
 /**
- * Omni Browser-inspired Private Vault space for Iceraven.
+ * Omni Browser-inspired Private Vault space and built-in Gallery for Kitsune Vault.
  */
 class OmniVaultActivity : ComponentActivity() {
 
@@ -273,7 +341,7 @@ class OmniVaultActivity : ComponentActivity() {
                     onImportAnyFiles = { addDocumentsLauncher.launch(arrayOf("*/*")) },
                     onImportGalleryMedia = {
                         addMediaLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
                         )
                     },
                     onReturnPickedFiles = { selected -> returnPickedFiles(selected) },
@@ -472,6 +540,7 @@ private fun OmniVaultScreen(
     var showImportDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<VaultEntry?>(null) }
     var deleteConfirmTargets by remember { mutableStateOf<List<VaultEntry>?>(null) }
+    var activeViewerPath by remember { mutableStateOf<String?>(null) }
 
     val allEntries = remember(refreshTrigger, showAllInPicker, isPickerMode) {
         val filter = if (isPickerMode && !showAllInPicker) mimeFilter else null
@@ -495,6 +564,10 @@ private fun OmniVaultScreen(
         }
     }
 
+    val mediaEntries = remember(filteredEntries) {
+        filteredEntries.filter { it.isMedia }
+    }
+
     val inSelectionMode = selectedPaths.isNotEmpty() || (isPickerMode && allowMultiple)
 
     LaunchedEffect(statusMessage, offerDeleteOriginal) {
@@ -508,100 +581,6 @@ private fun OmniVaultScreen(
             onDeleteOriginalsRequested()
         }
         onClearStatus()
-    }
-
-    if (showImportDialog) {
-        AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            title = { Text("Add Files to Private Vault") },
-            text = {
-                Text("Imported files are copied into Iceraven's private storage and hidden from your Android Gallery.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showImportDialog = false
-                        onImportGalleryMedia()
-                    },
-                ) {
-                    Text("Photos & Videos")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showImportDialog = false
-                        onImportAnyFiles()
-                    },
-                ) {
-                    Text("All Files / Docs")
-                }
-            },
-        )
-    }
-
-    renameTarget?.let { target ->
-        var text by remember(target) { mutableStateOf(target.name) }
-        AlertDialog(
-            onDismissRequest = { renameTarget = null },
-            title = { Text("Rename Vault File") },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val next = text
-                        renameTarget = null
-                        onRenameFile(target, next)
-                    },
-                ) {
-                    Text("Rename")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameTarget = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
-    }
-
-    deleteConfirmTargets?.let { targets ->
-        AlertDialog(
-            onDismissRequest = { deleteConfirmTargets = null },
-            title = { Text("Delete from Private Vault?") },
-            text = {
-                Text(
-                    if (targets.size == 1) {
-                        "Permanently delete ${targets.first().name}?"
-                    } else {
-                        "Permanently delete ${targets.size} selected files?"
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        deleteConfirmTargets = null
-                        selectedPaths = emptySet()
-                        onDeleteFiles(targets)
-                    },
-                ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteConfirmTargets = null }) {
-                    Text("Cancel")
-                }
-            },
-        )
     }
 
     Scaffold(
@@ -683,7 +662,7 @@ private fun OmniVaultScreen(
             )
         },
         floatingActionButton = {
-            if (!isPickerMode && selectedPaths.isEmpty()) {
+            if (!isPickerMode && selectedPaths.isEmpty() && activeViewerPath == null) {
                 FloatingActionButton(onClick = { showImportDialog = true }) {
                     Icon(
                         painter = painterResource(iconsR.drawable.mozac_ic_plus_24),
@@ -758,13 +737,13 @@ private fun OmniVaultScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Isolated Vault • Hidden from Gallery",
+                            text = "Isolated Vault • In-App Gallery",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         Text(
-                            text = "${allEntries.size} files • ${PrivateVaultStorage.formatSize(totalBytes)}",
+                            text = "${allEntries.size} files • ${PrivateVaultStorage.formatSize(totalBytes)} • Hidden from Android Gallery",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
                         )
@@ -817,7 +796,7 @@ private fun OmniVaultScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Downloads from Iceraven save here automatically, or tap + Add Files to copy/move items from your phone.",
+                            text = "Downloads from Kitsune Vault save here automatically, or tap + Add Files to copy/move photos, videos, or files from your phone.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -839,21 +818,30 @@ private fun OmniVaultScreen(
                             showCheckbox = inSelectionMode,
                             isPickerMode = isPickerMode,
                             onClick = {
-                                if (isPickerMode) {
-                                    if (allowMultiple) {
-                                        selectedPaths = togglePath(selectedPaths, entry)
-                                    } else {
-                                        onReturnPickedFiles(listOf(entry))
+                                when {
+                                    isPickerMode -> {
+                                        if (allowMultiple) {
+                                            selectedPaths = togglePath(selectedPaths, entry)
+                                        } else {
+                                            onReturnPickedFiles(listOf(entry))
+                                        }
                                     }
-                                } else if (selectedPaths.isNotEmpty()) {
-                                    selectedPaths = togglePath(selectedPaths, entry)
-                                } else if (entry.isBrowserPreviewable) {
-                                    onOpenInBrowserTab(entry)
-                                } else {
-                                    onOpenExternal(entry)
+                                    selectedPaths.isNotEmpty() -> {
+                                        selectedPaths = togglePath(selectedPaths, entry)
+                                    }
+                                    entry.isMedia -> {
+                                        activeViewerPath = entry.file.absolutePath
+                                    }
+                                    entry.isBrowserPreviewable -> {
+                                        onOpenInBrowserTab(entry)
+                                    }
+                                    else -> {
+                                        onOpenExternal(entry)
+                                    }
                                 }
                             },
                             onLongClick = { selectedPaths = togglePath(selectedPaths, entry) },
+                            onOpenGallery = { activeViewerPath = entry.file.absolutePath },
                             onOpenInTab = { onOpenInBrowserTab(entry) },
                             onOpenExternal = { onOpenExternal(entry) },
                             onSaveToGallery = { onSaveToGallery(listOf(entry)) },
@@ -877,21 +865,30 @@ private fun OmniVaultScreen(
                             showCheckbox = inSelectionMode,
                             isPickerMode = isPickerMode,
                             onClick = {
-                                if (isPickerMode) {
-                                    if (allowMultiple) {
-                                        selectedPaths = togglePath(selectedPaths, entry)
-                                    } else {
-                                        onReturnPickedFiles(listOf(entry))
+                                when {
+                                    isPickerMode -> {
+                                        if (allowMultiple) {
+                                            selectedPaths = togglePath(selectedPaths, entry)
+                                        } else {
+                                            onReturnPickedFiles(listOf(entry))
+                                        }
                                     }
-                                } else if (selectedPaths.isNotEmpty()) {
-                                    selectedPaths = togglePath(selectedPaths, entry)
-                                } else if (entry.isBrowserPreviewable) {
-                                    onOpenInBrowserTab(entry)
-                                } else {
-                                    onOpenExternal(entry)
+                                    selectedPaths.isNotEmpty() -> {
+                                        selectedPaths = togglePath(selectedPaths, entry)
+                                    }
+                                    entry.isMedia -> {
+                                        activeViewerPath = entry.file.absolutePath
+                                    }
+                                    entry.isBrowserPreviewable -> {
+                                        onOpenInBrowserTab(entry)
+                                    }
+                                    else -> {
+                                        onOpenExternal(entry)
+                                    }
                                 }
                             },
                             onLongClick = { selectedPaths = togglePath(selectedPaths, entry) },
+                            onOpenGallery = { activeViewerPath = entry.file.absolutePath },
                             onOpenInTab = { onOpenInBrowserTab(entry) },
                             onOpenExternal = { onOpenExternal(entry) },
                             onSaveToGallery = { onSaveToGallery(listOf(entry)) },
@@ -903,6 +900,716 @@ private fun OmniVaultScreen(
                 }
             }
         }
+    }
+
+    // Full-screen Built-in Gallery Viewer for Images and Videos
+    activeViewerPath?.let { viewerPath ->
+        if (mediaEntries.isEmpty()) {
+            activeViewerPath = null
+        } else {
+            VaultMediaViewer(
+                mediaEntries = mediaEntries,
+                initialPath = viewerPath,
+                onClose = { activeViewerPath = null },
+                onActivePathChanged = { newPath -> activeViewerPath = newPath },
+                onSaveToGallery = { entry -> onSaveToGallery(listOf(entry)) },
+                onOpenInTab = { entry ->
+                    activeViewerPath = null
+                    onOpenInBrowserTab(entry)
+                },
+                onOpenExternal = { entry -> onOpenExternal(entry) },
+                onShare = { entry -> onShareFile(entry) },
+                onRename = { entry -> renameTarget = entry },
+                onDelete = { entry -> deleteConfirmTargets = listOf(entry) },
+            )
+        }
+    }
+
+    if (showImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            title = { Text("Add Files to Private Vault") },
+            text = {
+                Text("Imported files are copied into Kitsune Vault's private storage and hidden from your Android Gallery.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showImportDialog = false
+                        onImportGalleryMedia()
+                    },
+                ) {
+                    Text("Photos & Videos")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showImportDialog = false
+                        onImportAnyFiles()
+                    },
+                ) {
+                    Text("All Files / Docs")
+                }
+            },
+        )
+    }
+
+    renameTarget?.let { target ->
+        var text by remember(target) { mutableStateOf(target.name) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename Vault File") },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val next = text
+                        renameTarget = null
+                        onRenameFile(target, next)
+                    },
+                ) {
+                    Text("Rename")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    deleteConfirmTargets?.let { targets ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirmTargets = null },
+            title = { Text("Delete from Private Vault?") },
+            text = {
+                Text("Permanently remove ${targets.size} file(s) from internal vault storage?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val deletedSet = targets.map { it.file.absolutePath }.toSet()
+                        val remainingMedia = mediaEntries.filterNot { it.file.absolutePath in deletedSet }
+                        deleteConfirmTargets = null
+                        selectedPaths = emptySet()
+                        val currentViewerPath = activeViewerPath
+                        if (currentViewerPath != null && currentViewerPath in deletedSet) {
+                            activeViewerPath = remainingMedia.firstOrNull()?.file?.absolutePath
+                        }
+                        onDeleteFiles(targets)
+                    },
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmTargets = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VaultMediaViewer(
+    mediaEntries: List<VaultEntry>,
+    initialPath: String,
+    onClose: () -> Unit,
+    onActivePathChanged: (String) -> Unit,
+    onSaveToGallery: (VaultEntry) -> Unit,
+    onOpenInTab: (VaultEntry) -> Unit,
+    onOpenExternal: (VaultEntry) -> Unit,
+    onShare: (VaultEntry) -> Unit,
+    onRename: (VaultEntry) -> Unit,
+    onDelete: (VaultEntry) -> Unit,
+) {
+    val startIndex = remember(initialPath, mediaEntries) {
+        mediaEntries.indexOfFirst { it.file.absolutePath == initialPath }.coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(initialPage = startIndex) { mediaEntries.size }
+    var showChrome by remember { mutableStateOf(true) }
+    var isCurrentPageZoomed by remember { mutableStateOf(false) }
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    BackHandler {
+        onClose()
+    }
+
+    LaunchedEffect(pagerState.currentPage, mediaEntries) {
+        isCurrentPageZoomed = false
+        mediaEntries.getOrNull(pagerState.currentPage)?.let {
+            onActivePathChanged(it.file.absolutePath)
+        }
+    }
+
+    val currentEntry = mediaEntries.getOrNull(pagerState.currentPage) ?: return
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = !isCurrentPageZoomed,
+            key = { index -> mediaEntries[index].file.absolutePath },
+            modifier = Modifier.fillMaxSize(),
+        ) { page ->
+            val entry = mediaEntries[page]
+            val isActive = page == pagerState.currentPage
+            if (entry.isVideo) {
+                VaultVideoPlayerPage(
+                    entry = entry,
+                    isActivePage = isActive,
+                    showControls = showChrome,
+                    onToggleChrome = { showChrome = !showChrome },
+                )
+            } else {
+                VaultZoomableImagePage(
+                    entry = entry,
+                    isActivePage = isActive,
+                    onToggleChrome = { showChrome = !showChrome },
+                    onZoomChanged = { zoomed ->
+                        if (isActive) {
+                            isCurrentPageZoomed = zoomed
+                        }
+                    },
+                )
+            }
+        }
+
+        // Top Overlay Toolbar
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent),
+                        ),
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(
+                        painter = painterResource(iconsR.drawable.mozac_ic_back_24),
+                        contentDescription = "Close Gallery",
+                        tint = Color.White,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = currentEntry.name,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "${pagerState.currentPage + 1} / ${mediaEntries.size} • ${PrivateVaultStorage.formatSize(currentEntry.sizeBytes)}",
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                IconButton(onClick = { onSaveToGallery(currentEntry) }) {
+                    Icon(
+                        painter = painterResource(iconsR.drawable.mozac_ic_download_24),
+                        contentDescription = "Save to Gallery",
+                        tint = Color.White,
+                    )
+                }
+                IconButton(onClick = { onShare(currentEntry) }) {
+                    Icon(
+                        painter = painterResource(iconsR.drawable.mozac_ic_share_android_24),
+                        contentDescription = "Share",
+                        tint = Color.White,
+                    )
+                }
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            painter = painterResource(iconsR.drawable.mozac_ic_more_vertical_round_24),
+                            contentDescription = "More options",
+                            tint = Color.White,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Open in Browser Tab") },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenInTab(currentEntry)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Open with External App") },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenExternal(currentEntry)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Rename") },
+                            onClick = {
+                                menuExpanded = false
+                                onRename(currentEntry)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete(currentEntry)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Subtle Bottom Quick Bar for Images (videos show their own scrubber bar)
+        AnimatedVisibility(
+            visible = showChrome && !currentEntry.isVideo,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                        ),
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { onSaveToGallery(currentEntry) }) {
+                    Icon(
+                        painter = painterResource(iconsR.drawable.mozac_ic_download_24),
+                        contentDescription = "Save to Gallery",
+                        tint = Color.White,
+                    )
+                }
+                IconButton(onClick = { onShare(currentEntry) }) {
+                    Icon(
+                        painter = painterResource(iconsR.drawable.mozac_ic_share_android_24),
+                        contentDescription = "Share",
+                        tint = Color.White,
+                    )
+                }
+                IconButton(onClick = { onRename(currentEntry) }) {
+                    Icon(
+                        painter = painterResource(iconsR.drawable.mozac_ic_edit_24),
+                        contentDescription = "Rename",
+                        tint = Color.White,
+                    )
+                }
+                IconButton(onClick = { onDelete(currentEntry) }) {
+                    Icon(
+                        painter = painterResource(iconsR.drawable.mozac_ic_delete_24),
+                        contentDescription = "Delete",
+                        tint = Color(0xFFF87171),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultZoomableImagePage(
+    entry: VaultEntry,
+    isActivePage: Boolean,
+    onToggleChrome: () -> Unit,
+    onZoomChanged: (Boolean) -> Unit,
+) {
+    val imageBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        entry.file.absolutePath,
+        entry.lastModified,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            VaultBitmapHelper.decodeSampledOrientedImage(entry.file, 2048)?.asImageBitmap()
+        }
+    }
+
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage) {
+            scale = 1f
+            offset = Offset.Zero
+        }
+    }
+
+    LaunchedEffect(scale) {
+        onZoomChanged(scale > 1.05f)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { containerSize = it }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { onToggleChrome() },
+                    onDoubleTap = {
+                        if (scale > 1.05f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2.5f
+                        }
+                    },
+                )
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pointerCount = event.changes.count { it.pressed }
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+
+                        if (pointerCount > 1 || scale > 1.02f) {
+                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            scale = newScale
+                            if (newScale <= 1.02f) {
+                                offset = Offset.Zero
+                            } else {
+                                val maxX = (containerSize.width * (newScale - 1f)) / 2f
+                                val maxY = (containerSize.height * (newScale - 1f)) / 2f
+                                val candidate = offset + panChange
+                                offset = Offset(
+                                    x = candidate.x.coerceIn(-maxX, maxX),
+                                    y = candidate.y.coerceIn(-maxY, maxY),
+                                )
+                            }
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (imageBitmap != null) {
+            Image(
+                bitmap = imageBitmap!!,
+                contentDescription = entry.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y,
+                    ),
+            )
+        } else {
+            CircularProgressIndicator(color = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun VaultVideoPlayerPage(
+    entry: VaultEntry,
+    isActivePage: Boolean,
+    showControls: Boolean,
+    onToggleChrome: () -> Unit,
+) {
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var isPrepared by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(false) }
+    var currentPosMs by remember { mutableIntStateOf(0) }
+    var durationMs by remember { mutableIntStateOf(0) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isActivePage, isPrepared) {
+        val vv = videoViewRef ?: return@LaunchedEffect
+        if (!isPrepared) return@LaunchedEffect
+        if (isActivePage) {
+            runCatching {
+                vv.start()
+                isPlaying = true
+            }
+        } else {
+            runCatching {
+                if (vv.isPlaying) {
+                    vv.pause()
+                }
+                isPlaying = false
+            }
+        }
+    }
+
+    LaunchedEffect(isActivePage, isPlaying, isPrepared) {
+        while (isActivePage && isPrepared) {
+            val vv = videoViewRef
+            if (vv != null && !isScrubbing) {
+                currentPosMs = vv.currentPosition.coerceAtLeast(0)
+                if (durationMs <= 0) {
+                    durationMs = vv.duration.coerceAtLeast(0)
+                }
+                isPlaying = runCatching { vv.isPlaying }.getOrDefault(false)
+            }
+            delay(250L)
+        }
+    }
+
+    DisposableEffect(entry.file.absolutePath) {
+        onDispose {
+            runCatching { videoViewRef?.stopPlayback() }
+            videoViewRef = null
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { onToggleChrome() })
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                val container = FrameLayout(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+                val vv = VideoView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER,
+                    )
+                    setOnPreparedListener { mp ->
+                        durationMs = mp.duration.coerceAtLeast(0)
+                        isPrepared = true
+                        if (isActivePage) {
+                            start()
+                            isPlaying = true
+                        } else {
+                            seekTo(1)
+                            isPlaying = false
+                        }
+                    }
+                    setOnCompletionListener {
+                        isPlaying = false
+                        currentPosMs = durationMs
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        errorText = "Unable to play this video format inside the built-in player."
+                        true
+                    }
+                    setVideoPath(entry.file.absolutePath)
+                }
+                videoViewRef = vv
+                container.addView(vv)
+                container
+            },
+        )
+
+        if (!isPrepared && errorText == null) {
+            CircularProgressIndicator(color = Color.White)
+        }
+
+        errorText?.let { err ->
+            Surface(
+                color = Color.Black.copy(alpha = 0.8f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.padding(24.dp),
+            ) {
+                Text(
+                    text = err,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showControls && isPrepared && errorText == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Center Transport Controls
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.6f),
+                        shape = CircleShape,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val vv = videoViewRef ?: return@IconButton
+                                val next = (vv.currentPosition - 10_000).coerceAtLeast(0)
+                                vv.seekTo(next)
+                                currentPosMs = next
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(iconsR.drawable.mozac_ic_playback_rewind_24),
+                                contentDescription = "Rewind 10s",
+                                tint = Color.White,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = CircleShape,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val vv = videoViewRef ?: return@IconButton
+                                if (vv.isPlaying) {
+                                    vv.pause()
+                                    isPlaying = false
+                                } else {
+                                    vv.start()
+                                    isPlaying = true
+                                }
+                            },
+                            modifier = Modifier.size(64.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (isPlaying) iconsR.drawable.mozac_ic_pause_fill_24
+                                    else iconsR.drawable.mozac_ic_play_fill_24,
+                                ),
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.6f),
+                        shape = CircleShape,
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val vv = videoViewRef ?: return@IconButton
+                                val next = (vv.currentPosition + 10_000).coerceAtMost(durationMs)
+                                vv.seekTo(next)
+                                currentPosMs = next
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(iconsR.drawable.mozac_ic_playback_forward_24),
+                                contentDescription = "Forward 10s",
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                }
+
+                // Bottom Seekbar
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f)),
+                            ),
+                        )
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    val safeMax = durationMs.coerceAtLeast(1).toFloat()
+                    Slider(
+                        value = currentPosMs.coerceIn(0, safeMax.toInt()).toFloat(),
+                        onValueChange = { pos ->
+                            isScrubbing = true
+                            currentPosMs = pos.toInt()
+                        },
+                        onValueChangeFinished = {
+                            videoViewRef?.seekTo(currentPosMs)
+                            isScrubbing = false
+                        },
+                        valueRange = 0f..safeMax,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFF38BDF8),
+                            activeTrackColor = Color(0xFF38BDF8),
+                            inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+                        ),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = formatDurationMs(currentPosMs),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        Text(
+                            text = formatDurationMs(durationMs),
+                            color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatDurationMs(ms: Int): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val hrs = totalSec / 3600
+    val mins = (totalSec % 3600) / 60
+    val secs = totalSec % 60
+    return if (hrs > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+    } else {
+        String.format(Locale.US, "%02d:%02d", mins, secs)
     }
 }
 
@@ -933,20 +1640,23 @@ private fun VaultThumbnail(
             )
             if (entry.isVideo) {
                 Surface(
-                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.62f),
+                    shape = CircleShape,
                 ) {
-                    Text(
-                        text = "VIDEO",
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    Icon(
+                        painter = painterResource(iconsR.drawable.mozac_ic_play_fill_24),
+                        contentDescription = "Play video",
+                        tint = Color.White,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(20.dp),
                     )
                 }
             }
         } else {
             val iconRes = when {
                 entry.isImage -> iconsR.drawable.mozac_ic_image_24
+                entry.isVideo -> iconsR.drawable.mozac_ic_play_fill_24
                 entry.isDoc -> iconsR.drawable.mozac_ic_reading_list_24
                 else -> iconsR.drawable.mozac_ic_folder_24
             }
@@ -979,6 +1689,7 @@ private fun VaultGridCard(
     isPickerMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onOpenGallery: () -> Unit,
     onOpenInTab: () -> Unit,
     onOpenExternal: () -> Unit,
     onSaveToGallery: () -> Unit,
@@ -1051,6 +1762,7 @@ private fun VaultGridCard(
                             expanded = menuExpanded,
                             entry = entry,
                             onDismiss = { menuExpanded = false },
+                            onOpenGallery = onOpenGallery,
                             onOpenInTab = onOpenInTab,
                             onOpenExternal = onOpenExternal,
                             onSaveToGallery = onSaveToGallery,
@@ -1074,6 +1786,7 @@ private fun VaultListRow(
     isPickerMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onOpenGallery: () -> Unit,
     onOpenInTab: () -> Unit,
     onOpenExternal: () -> Unit,
     onSaveToGallery: () -> Unit,
@@ -1148,6 +1861,7 @@ private fun VaultListRow(
                         expanded = menuExpanded,
                         entry = entry,
                         onDismiss = { menuExpanded = false },
+                        onOpenGallery = onOpenGallery,
                         onOpenInTab = onOpenInTab,
                         onOpenExternal = onOpenExternal,
                         onSaveToGallery = onSaveToGallery,
@@ -1166,6 +1880,7 @@ private fun VaultItemDropdown(
     expanded: Boolean,
     entry: VaultEntry,
     onDismiss: () -> Unit,
+    onOpenGallery: () -> Unit,
     onOpenInTab: () -> Unit,
     onOpenExternal: () -> Unit,
     onSaveToGallery: () -> Unit,
@@ -1177,6 +1892,15 @@ private fun VaultItemDropdown(
         expanded = expanded,
         onDismissRequest = onDismiss,
     ) {
+        if (entry.isMedia) {
+            DropdownMenuItem(
+                text = { Text("Open in In-App Gallery") },
+                onClick = {
+                    onDismiss()
+                    onOpenGallery()
+                },
+            )
+        }
         if (entry.isBrowserPreviewable) {
             DropdownMenuItem(
                 text = { Text("Open in Browser Tab") },
@@ -1195,7 +1919,7 @@ private fun VaultItemDropdown(
         )
         DropdownMenuItem(
             text = {
-                Text(if (entry.isImage || entry.isVideo) "Save to Gallery" else "Export to Public Downloads")
+                Text(if (entry.isMedia) "Save to Gallery" else "Export to Public Downloads")
             },
             onClick = {
                 onDismiss()
