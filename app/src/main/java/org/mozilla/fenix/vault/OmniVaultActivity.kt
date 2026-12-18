@@ -703,6 +703,8 @@ private fun OmniVaultScreen(
     var selectedPaths by remember { mutableStateOf(setOf<String>()) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var showMoveHerePicker by remember { mutableStateOf(false) }
+    var pendingMoveAfterFolderCreate by remember { mutableStateOf<List<VaultEntry>?>(null) }
     var moveTargets by remember { mutableStateOf<List<VaultEntry>?>(null) }
     var renameTarget by remember { mutableStateOf<VaultEntry?>(null) }
     var deleteConfirmTargets by remember { mutableStateOf<List<VaultEntry>?>(null) }
@@ -913,34 +915,68 @@ private fun OmniVaultScreen(
             }
         },
         bottomBar = {
-            if (isPickerMode) {
-                Surface(tonalElevation = 3.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (!mimeFilter.isNullOrEmpty()) {
-                            OutlinedButton(onClick = { showAllInPicker = !showAllInPicker }) {
-                                Text(if (showAllInPicker) "Filtered" else "Show All")
+            when {
+                isPickerMode -> {
+                    Surface(tonalElevation = 3.dp) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (!mimeFilter.isNullOrEmpty()) {
+                                OutlinedButton(onClick = { showAllInPicker = !showAllInPicker }) {
+                                    Text(if (showAllInPicker) "Filtered" else "Show All")
+                                }
+                            }
+                            OutlinedButton(onClick = { showImportDialog = true }) {
+                                Text("+ Add")
+                            }
+                            if (allowMultiple) {
+                                val selectedEntries = dirItems.filter { !it.isDirectory && it.file.absolutePath in selectedPaths }
+                                Button(
+                                    onClick = { onReturnPickedFiles(selectedEntries) },
+                                    enabled = selectedEntries.isNotEmpty(),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        if (selectedEntries.isEmpty()) "Attach Selected"
+                                        else "Attach (${selectedEntries.size})"
+                                    )
+                                }
                             }
                         }
-                        OutlinedButton(onClick = { showImportDialog = true }) {
-                            Text("+ Add")
-                        }
-                        if (allowMultiple) {
-                            val selectedEntries = dirItems.filter { !it.isDirectory && it.file.absolutePath in selectedPaths }
+                    }
+                }
+                selectedPaths.isNotEmpty() -> {
+                    val selectedEntries = dirItems.filter { it.file.absolutePath in selectedPaths }
+                    val selectedFilesOnly = selectedEntries.filter { !it.isDirectory }
+                    Surface(tonalElevation = 4.dp) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Button(
-                                onClick = { onReturnPickedFiles(selectedEntries) },
-                                enabled = selectedEntries.isNotEmpty(),
+                                onClick = { moveTargets = selectedEntries },
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text(
-                                    if (selectedEntries.isEmpty()) "Attach Selected"
-                                    else "Attach (${selectedEntries.size})"
-                                )
+                                Text("Move to Folder")
+                            }
+                            if (selectedFilesOnly.isNotEmpty()) {
+                                OutlinedButton(onClick = {
+                                    onSaveToGallery(selectedFilesOnly)
+                                    selectedPaths = emptySet()
+                                }) {
+                                    Text("Save")
+                                }
+                            }
+                            OutlinedButton(onClick = { deleteConfirmTargets = selectedEntries }) {
+                                Text("Delete", color = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
@@ -1089,15 +1125,25 @@ private fun OmniVaultScreen(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "Private Vault is empty",
+                            text = if (isAtRoot) "Private Vault is empty" else "\"${currentDir.name}\" is empty",
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Downloads from Kitsune Vault save here automatically, or tap + Add Files to copy/move photos, videos, or files from your phone.",
+                            text = if (isAtRoot) {
+                                "Downloads from Kitsune Vault save here automatically, or tap + Add Files to copy/move photos, videos, or files from your phone."
+                            } else {
+                                "Move already-saved files from your Vault into this folder or add new files from your phone."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (!isAtRoot && !isPickerMode && vaultTotalFiles.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(onClick = { showMoveHerePicker = true }) {
+                                Text("+ Move Existing Vault Files Here")
+                            }
+                        }
                     }
                 }
             } else if (isGridView) {
@@ -1246,6 +1292,7 @@ private fun OmniVaultScreen(
                 onOpenExternal = { entry -> onOpenExternal(entry) },
                 onShare = { entry -> onShareFile(entry) },
                 onCrop = { entry -> cropTarget = entry },
+                onMove = { entry -> moveTargets = listOf(entry) },
                 onRename = { entry -> renameTarget = entry },
                 onDelete = { entry -> deleteConfirmTargets = listOf(entry) },
             )
@@ -1295,6 +1342,17 @@ private fun OmniVaultScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Imported files are saved privately in \"${if (isAtRoot) "Vault" else currentDir.name}\" and hidden from your Android Gallery.")
                     if (!isPickerMode) {
+                        if (!isAtRoot && vaultTotalFiles.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    showImportDialog = false
+                                    showMoveHerePicker = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Move Saved Vault Files Here")
+                            }
+                        }
                         OutlinedButton(
                             onClick = {
                                 showImportDialog = false
@@ -1333,7 +1391,10 @@ private fun OmniVaultScreen(
     if (showCreateFolderDialog) {
         var folderName by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showCreateFolderDialog = false },
+            onDismissRequest = {
+                showCreateFolderDialog = false
+                pendingMoveAfterFolderCreate = null
+            },
             title = { Text("New Vault Folder") },
             text = {
                 OutlinedTextField(
@@ -1348,16 +1409,126 @@ private fun OmniVaultScreen(
                 TextButton(
                     onClick = {
                         val name = folderName
+                        val toMove = pendingMoveAfterFolderCreate
                         showCreateFolderDialog = false
-                        onCreateFolder(currentDir, name)
+                        pendingMoveAfterFolderCreate = null
+                        if (!toMove.isNullOrEmpty()) {
+                            PrivateVaultStorage.createVaultFolder(context, currentDir, name)
+                                .onSuccess { newFolder ->
+                                    selectedPaths = emptySet()
+                                    onMoveItems(toMove, newFolder)
+                                }
+                                .onFailure { err ->
+                                    onNotifyStatus(err.message ?: "Unable to create folder")
+                                }
+                        } else {
+                            onCreateFolder(currentDir, name)
+                        }
                     },
                     enabled = folderName.isNotBlank(),
                 ) {
-                    Text("Create")
+                    Text(if (!pendingMoveAfterFolderCreate.isNullOrEmpty()) "Create & Move" else "Create")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateFolderDialog = false }) {
+                TextButton(onClick = {
+                    showCreateFolderDialog = false
+                    pendingMoveAfterFolderCreate = null
+                }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (showMoveHerePicker) {
+        val movableFiles = remember(vaultTotalFiles, currentDir, rootDir) {
+            val currentCanonical = currentDir.canonicalPath
+            vaultTotalFiles
+                .filter { it.parentFile?.canonicalPath != currentCanonical }
+                .map { f ->
+                    VaultEntry(
+                        file = f,
+                        name = f.name,
+                        sizeBytes = f.length(),
+                        lastModified = f.lastModified(),
+                        mimeType = PrivateVaultStorage.guessMimeType(f),
+                    )
+                }
+        }
+        var checkedPaths by remember(showMoveHerePicker) { mutableStateOf(setOf<String>()) }
+        AlertDialog(
+            onDismissRequest = { showMoveHerePicker = false },
+            title = { Text("Move into \"${if (isAtRoot) "Vault" else currentDir.name}\"") },
+            text = {
+                if (movableFiles.isEmpty()) {
+                    Text("All Vault files are already in this folder.")
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.height(300.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(movableFiles, key = { it.file.absolutePath }) { item ->
+                            val isChecked = item.file.absolutePath in checkedPaths
+                            val parentLabel = item.file.parentFile?.let { p ->
+                                if (p.canonicalPath == rootDir.canonicalPath) "Vault (Root)"
+                                else p.relativeTo(rootDir).path.replace(File.separatorChar, '/')
+                            } ?: "Vault"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        checkedPaths = togglePath(checkedPaths, item)
+                                    }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = { checkedPaths = togglePath(checkedPaths, item) },
+                                )
+                                VaultThumbnail(
+                                    entry = item,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(6.dp)),
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.name,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Text(
+                                        text = "$parentLabel • ${PrivateVaultStorage.formatSize(item.sizeBytes)}",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val chosen = movableFiles.filter { it.file.absolutePath in checkedPaths }
+                        showMoveHerePicker = false
+                        onMoveItems(chosen, currentDir)
+                    },
+                    enabled = checkedPaths.isNotEmpty(),
+                ) {
+                    Text(if (checkedPaths.isEmpty()) "Move Here" else "Move Here (${checkedPaths.size})")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMoveHerePicker = false }) {
                     Text("Cancel")
                 }
             },
@@ -1429,6 +1600,7 @@ private fun OmniVaultScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        pendingMoveAfterFolderCreate = targets
                         moveTargets = null
                         showCreateFolderDialog = true
                     },
@@ -1521,6 +1693,7 @@ private fun VaultMediaViewer(
     onOpenExternal: (VaultEntry) -> Unit,
     onShare: (VaultEntry) -> Unit,
     onCrop: (VaultEntry) -> Unit,
+    onMove: (VaultEntry) -> Unit,
     onRename: (VaultEntry) -> Unit,
     onDelete: (VaultEntry) -> Unit,
 ) {
@@ -1669,6 +1842,13 @@ private fun VaultMediaViewer(
                                 },
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("Move to Folder") },
+                            onClick = {
+                                menuExpanded = false
+                                onMove(currentEntry)
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text("Rename") },
                             onClick = {
@@ -2471,6 +2651,13 @@ private fun VaultItemDropdown(
                 },
             )
         }
+        DropdownMenuItem(
+            text = { Text("Move to Folder") },
+            onClick = {
+                onDismiss()
+                onMoveToFolder()
+            },
+        )
         if (entry.isImage) {
             DropdownMenuItem(
                 text = { Text("Crop & Rotate") },
@@ -2494,13 +2681,6 @@ private fun VaultItemDropdown(
             onClick = {
                 onDismiss()
                 onOpenExternal()
-            },
-        )
-        DropdownMenuItem(
-            text = { Text("Move to Folder") },
-            onClick = {
-                onDismiss()
-                onMoveToFolder()
             },
         )
         DropdownMenuItem(
