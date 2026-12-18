@@ -5,7 +5,7 @@
 <h1 align="center">Kitsune Vault</h1>
 
 <p align="center">
-  <strong>Privacy-first Android browser built on Iceraven &amp; Mozilla GeckoView with an isolated Private Download Vault and Omni-style Vault Space.</strong>
+  <strong>Android browser built on Iceraven &amp; Mozilla GeckoView with an isolated Private Download Vault, built-in media gallery &amp; cropper, fast parallel downloads, and device fingerprint masking.</strong>
 </p>
 
 <p align="center">
@@ -20,29 +20,38 @@
 
 ## Overview
 
-**Kitsune Vault** is an open-source fork of **[Iceraven Browser](https://github.com/fork-maintainers/iceraven-browser)** powered by **Mozilla GeckoView** and **Mozilla Android Components**. It keeps **all** of Iceraven's full-browser capabilities intact—extensions/add-ons, tab management, bookmarks, history, reader mode, Enhanced Tracking Protection, and customization—while replacing public downloads with an **isolated Private Download Vault** and adding an **Omni Browser-inspired Vault Space**.
+**Kitsune Vault** is an open-source fork of **[Iceraven Browser](https://github.com/fork-maintainers/iceraven-browser)** powered by **Mozilla GeckoView** and **Mozilla Android Components**. It keeps all of Iceraven's full-browser capabilities intact—add-ons, tab management, bookmarks, history, reader mode, Enhanced Tracking Protection, and customization—while adding an **isolated Private Download Vault** with folders, an **in-app Gallery + Cropper**, **6-stream parallel download acceleration**, and **built-in device fingerprint masking**.
 
 ---
 
 ## Key Features
 
 ### 1. Isolated Private Download Vault (Hidden from Android Gallery)
-- All browser downloads and long-press **Save Image** actions stream directly into app-private internal storage (`Context.filesDir/vault_downloads` with a `.nomedia` marker).
-- Bypasses `android.app.DownloadManager`, `MediaStore`, and `MediaScannerConnection` so downloaded photos, videos, PDFs, and files **never appear in your Android Gallery or public Downloads folder**.
+- All browser downloads and long-press **Save Image** actions stream directly into app-private internal storage (`Context.filesDir/vault_downloads` with `.nomedia` markers).
+- Bypasses `android.app.DownloadManager`, `MediaStore`, and `MediaScannerConnection` so downloaded photos, videos, PDFs, and archives **never appear in your Android Gallery or public Downloads folder**.
 
-### 2. Omni-Style Private Vault Space (`OmniVaultActivity`)
-- Open anytime via **Menu → Downloads → Open Vault Space** (plus a live **Private Vault Storage** summary card at the top of Downloads).
-- **Grid & List Views:** Toggle between a 2-column thumbnail grid and a detailed list view.
-- **Async Local Thumbnails:** Generates sampled thumbnails in memory (`LruCache`) for **Images** (`BitmapFactory`), **Videos** (`MediaMetadataRetriever`), and **PDFs** (`PdfRenderer`).
-- **Category Filters & Search:** Filter by **All**, **Images**, **Videos**, **Documents**, or **Other**, and search by filename.
-- **Add / Import Files from Phone:** Tap **+ Add Files** to import existing photos, videos, PDFs, or documents from your device into the private vault—with an optional **Remove Original** prompt to move items out of the public Gallery.
-- **Save to Gallery / Export:** Explicitly export any item (or multi-selected batch) back to public storage on demand—images go to `Pictures/Kitsune Vault` (`MediaStore.Images`), videos to `Movies/Kitsune Vault` (`MediaStore.Video`), and documents/archives to public `Downloads` (`MediaStore.Downloads`).
-- **Open in Browser Tab:** Open downloaded images, videos, PDFs, or HTML/text files directly in a new **Kitsune Vault** tab, or open externally via `FileProvider`.
-- **Rename, Share & Delete:** Full file management inside isolated storage.
+### 2. Omni-Style Private Vault Space, Folders & Auto-Hide UI (`OmniVaultActivity`)
+- **Custom Subfolders & Move Workflows:** Create nested folders inside Private Vault with breadcrumb navigation (`Vault / Folder / Subfolder`), long-press to **Move to Folder** via the labeled bottom bar, pull already-saved files inside any folder via **+ Move Existing Vault Files Here**, or **`Create & Move`** directly while picking a destination.
+- **Grid & List Views + Auto-Hide Header/Search:** Toggle between a 2-column thumbnail grid and a list view; scrolling down smoothly collapses the summary banner, filters, and empty search bar to maximize media space.
+- **Async Local Thumbnails:** Generates sampled thumbnails in memory (`LruCache`) for **Images** (EXIF-oriented), **Videos** (`MediaMetadataRetriever`), and **PDFs** (`PdfRenderer`).
+- **Add / Import Files & Export on Demand:** Import photos, videos, or files directly into any folder via **+ Add Files** (with optional **Remove Original** prompt), or explicitly **Save to Gallery / Export** back to `Pictures/KitsuneVault`, `Movies/KitsuneVault`, or public `Downloads`.
 
-### 3. Direct File Upload from Private Vault
-- When any website triggers a file upload (`<input type="file">`), Kitsune Vault offers **Choose from Private Vault** alongside **Device Files / Camera**.
-- Selected files (single or multiple, with MIME type filtering) are shared directly to the page via `FileProvider` (`content://`) without copying them to public storage.
+### 3. Built-in In-App Gallery, Video Player & Crop Editor
+- **In-App Photo & Video Gallery (`VaultMediaViewer`):** Tap any photo or video inside Private Vault to open it directly inside the app with left/right swipe across Vault media, EXIF-aware pinch/double-tap zoom (`1x–5x`) + pan, and an embedded `VideoView` with play/pause, `±10s` skip, and interactive seek bar (`MM:SS / MM:SS`).
+- **In-App Crop & Rotate (`VaultImageCropScreen`):** Drag corners, edges (`Free` mode), or inside the selection box with **`Free`**, **`1:1`**, **`4:3`**, **`3:4`**, **`16:9`**, and **`9:16`** aspect presets plus **`Rotate 90°`**, then **`Save Copy`** privately inside the current Vault folder or **`Replace Original`**.
+
+### 4. Fast Parallel Large-File Downloads
+- **6-Connection HTTP `Range` Downloader (`tryPerformParallelVaultDownload`):** For Vault downloads `>= 4 MB` on `http/https` servers supporting `206 Partial Content`, downloads 6 segments in parallel into a pre-sized `.part` file via `RandomAccessFile` before atomic rename—automatically falling back to single-stream if unsupported.
+- **256 KB Buffered Reads & 512 KB Buffered Writes:** Eliminates small unbuffered file writes and per-chunk coroutine throttle allocations across both single-stream downloads and Vault imports.
+
+### 5. Hide Phone Model & Anti-Fingerprinting (`DevicePrivacyShield`)
+- Enabled by default under **Settings → Enhanced Tracking Protection → Hide phone model & fingerprint** (`maskDeviceIdentity`):
+  - **Device & OS Masking (`privacy.resistFingerprinting`):** Normalizes `User-Agent` to a generic `Android 10; Mobile` baseline, spoofs UTC timezone, quantizes screen/viewport dimensions, and masks GPU/WebGL renderer, CPU core count, RAM, Canvas, and AudioContext fingerprints (without mobile letterboxing borders).
+  - **WebRTC & Sensor Hardening:** Enables `media.peerconnection.ice.default_address_only` to prevent local IP leaks, disables battery/motion sensor/beacon APIs, and enables **Global Privacy Control** + Firefox's built-in **Fingerprinting Protection**.
+- **Scroll-to-Hide Webpage Toolbar:** Browser URL/search bar auto-hides on webpage scroll (**Settings → Customize → Scroll to hide toolbar**).
+
+### 6. Direct File Upload from Private Vault
+- When any website triggers `<input type="file">`, Kitsune Vault offers **Choose from Private Vault** alongside **Device Files / Camera**, sharing selected files directly via `FileProvider` without copying to public storage.
 
 ---
 
@@ -71,24 +80,26 @@ This repository is self-contained with `android-components` included directly (n
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 
 # 3. Build arm64-v8a Release APK (or assembleForkDebug for debug)
-./gradlew app:assembleForkRelease -PbenchmarkTest
+./gradlew app:assembleForkRelease -Dorg.gradle.java.home=$JAVA_HOME --no-daemon
 ```
 
 The output APK will be generated under `gradle/build/app/outputs/apk/forkRelease/`.
 
 ---
 
-## Project Architecture (Vault Additions)
+## Project Architecture (Kitsune Vault Additions)
 
 | Component | Role |
 |---|---|
-| `android-components/.../PrivateVaultStorage.kt` | Manages `filesDir/vault_downloads`, `.nomedia`, `FileProvider` URIs, device-to-vault import, and Gallery/Downloads export |
-| `android-components/.../DefaultDownloadFileWriter.kt` | Streams downloads directly to private vault storage without `MediaStore` or `MediaScannerConnection` |
-| `android-components/.../DefaultDownloadFileUtils.kt` | Resolves, renames, deletes, and creates `FileProvider` URIs for vault files |
+| `android-components/.../PrivateVaultStorage.kt` | Isolated `filesDir/vault_downloads`, nested folders, recursive move/rename/delete, `.nomedia`, `FileProvider` URIs, fast buffered import & Gallery export |
+| `android-components/.../AbstractFetchDownloadService.kt` | 6-connection parallel `Range` downloader for large files, `256 KB` buffered streaming, and zero-allocation progress throttling |
+| `android-components/.../DefaultDownloadFileWriter.kt` | `512 KB` buffered stream writing directly to private Vault storage |
 | `android-components/.../FilePicker.kt` | Adds **Choose from Private Vault** to `<input type="file">` prompts |
+| `app/.../vault/OmniVaultActivity.kt` | Jetpack Compose Vault Space, nested folders & move picker, auto-hide header/search, in-app photo/video Gallery (`VaultMediaViewer`), and Crop & Rotate editor (`VaultImageCropScreen`) |
+| `app/.../components/DevicePrivacyShield.kt` | Anti-fingerprinting, phone/GPU/timezone/sensor masking, and WebRTC local IP leak protection |
+| `app/.../settings/TrackingProtectionFragment.kt` | **Hide phone model & fingerprint** live toggle in Enhanced Tracking Protection |
 | `app/.../settings/downloads/DownloadLocationManager.kt` | Defaults browser downloads to Private Vault storage |
-| `app/.../vault/OmniVaultActivity.kt` | Jetpack Compose Omni-style Private Vault UI (grid/list, thumbnails, filters, import, Save to Gallery, picker mode) |
-| `app/.../downloads/listscreen/*` | Integrates Private Vault header card, **+ Add Files**, **Save to Gallery**, and **Open in Browser Tab** into Iceraven Downloads |
+| `app/src/forkRelease/res/` | Kitsune Vault anime ice-fox launcher, `#0F172A` splash screen (`ic_splash_logo.xml`), and wordmark branding |
 
 ---
 
