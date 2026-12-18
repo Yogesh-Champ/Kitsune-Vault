@@ -17,6 +17,7 @@ import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.graphics.RectF
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -36,6 +37,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,6 +46,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -81,6 +84,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -107,19 +111,25 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -127,9 +137,14 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mozilla.components.support.utils.PrivateVaultStorage
 import mozilla.components.ui.icons.R as iconsR
@@ -217,6 +232,89 @@ private object VaultBitmapHelper {
             if (rotated !== raw) raw.recycle()
             rotated
         }.getOrDefault(raw)
+    }
+
+    fun rotateBitmap(source: Bitmap, degrees: Int): Bitmap {
+        val norm = ((degrees % 360) + 360) % 360
+        if (norm == 0) return source
+        val matrix = Matrix().apply { postRotate(norm.toFloat()) }
+        return runCatching {
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        }.getOrDefault(source)
+    }
+
+    fun cropAndSave(
+        context: android.content.Context,
+        sourceFile: File,
+        rotationDegrees: Int,
+        normRect: RectF,
+        replaceOriginal: Boolean,
+    ): Result<File> = runCatching {
+        val base = decodeSampledOrientedImage(sourceFile, 4096)
+            ?: error("Unable to decode image")
+        val rotated = rotateBitmap(base, rotationDegrees)
+        if (rotated !== base) {
+            base.recycle()
+        }
+
+        val left = (normRect.left * rotated.width).toInt().coerceIn(0, (rotated.width - 1).coerceAtLeast(0))
+        val top = (normRect.top * rotated.height).toInt().coerceIn(0, (rotated.height - 1).coerceAtLeast(0))
+        val right = (normRect.right * rotated.width).toInt().coerceIn(left + 1, rotated.width.coerceAtLeast(left + 1))
+        val bottom = (normRect.bottom * rotated.height).toInt().coerceIn(top + 1, rotated.height.coerceAtLeast(top + 1))
+        val cropW = (right - left).coerceAtLeast(1)
+        val cropH = (bottom - top).coerceAtLeast(1)
+
+        val cropped = Bitmap.createBitmap(rotated, left, top, cropW, cropH)
+        if (cropped !== rotated) {
+            rotated.recycle()
+        }
+
+        val ext = sourceFile.extension.lowercase(Locale.US)
+        val compressFormat = when (ext) {
+            "png" -> Bitmap.CompressFormat.PNG
+            "webp" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+            else -> Bitmap.CompressFormat.JPEG
+        }
+
+        val targetFile = if (replaceOriginal) {
+            sourceFile
+        } else {
+            val vaultDir = PrivateVaultStorage.getVaultDir(context)
+            val stem = sourceFile.nameWithoutExtension.ifBlank { "image" }
+            val outExt = if (ext in listOf("png", "webp", "jpg", "jpeg")) ext else "jpg"
+            var candidate = File(vaultDir, "${stem}_cropped.$outExt")
+            var index = 1
+            while (candidate.exists()) {
+                candidate = File(vaultDir, "${stem}_cropped_${index++}.$outExt")
+            }
+            candidate
+        }
+
+        val tmpFile = File(targetFile.parentFile, ".crop_tmp_${System.currentTimeMillis()}_${targetFile.name}")
+        try {
+            FileOutputStream(tmpFile).use { out ->
+                val ok = cropped.compress(compressFormat, 95, out)
+                check(ok) { "Failed to encode cropped image" }
+                out.flush()
+            }
+            if (targetFile.exists() && !targetFile.delete()) {
+                error("Could not overwrite original file")
+            }
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
+            targetFile.setLastModified(System.currentTimeMillis())
+        } finally {
+            cropped.recycle()
+            if (tmpFile.exists()) tmpFile.delete()
+        }
+        targetFile
     }
 }
 
@@ -351,6 +449,11 @@ class OmniVaultActivity : ComponentActivity() {
                     onSaveToGallery = { entries -> exportEntriesToGallery(entries) },
                     onRenameFile = { entry, newName -> renameEntry(entry, newName) },
                     onDeleteFiles = { entries -> deleteEntries(entries) },
+                    onNotifyStatus = { msg -> statusMessage = msg },
+                    onRefreshVault = {
+                        VaultThumbCache.invalidate(it)
+                        refreshSignal++
+                    },
                 )
             }
         }
@@ -527,9 +630,12 @@ private fun OmniVaultScreen(
     onSaveToGallery: (List<VaultEntry>) -> Unit,
     onRenameFile: (VaultEntry, String) -> Unit,
     onDeleteFiles: (List<VaultEntry>) -> Unit,
+    onNotifyStatus: (String) -> Unit,
+    onRefreshVault: (File) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     var showAllInPicker by remember { mutableStateOf(false) }
     var isGridView by remember { mutableStateOf(true) }
@@ -541,6 +647,7 @@ private fun OmniVaultScreen(
     var renameTarget by remember { mutableStateOf<VaultEntry?>(null) }
     var deleteConfirmTargets by remember { mutableStateOf<List<VaultEntry>?>(null) }
     var activeViewerPath by remember { mutableStateOf<String?>(null) }
+    var cropTarget by remember { mutableStateOf<VaultEntry?>(null) }
 
     val allEntries = remember(refreshTrigger, showAllInPicker, isPickerMode) {
         val filter = if (isPickerMode && !showAllInPicker) mimeFilter else null
@@ -662,7 +769,7 @@ private fun OmniVaultScreen(
             )
         },
         floatingActionButton = {
-            if (!isPickerMode && selectedPaths.isEmpty() && activeViewerPath == null) {
+            if (!isPickerMode && selectedPaths.isEmpty() && activeViewerPath == null && cropTarget == null) {
                 FloatingActionButton(onClick = { showImportDialog = true }) {
                     Icon(
                         painter = painterResource(iconsR.drawable.mozac_ic_plus_24),
@@ -842,6 +949,7 @@ private fun OmniVaultScreen(
                             },
                             onLongClick = { selectedPaths = togglePath(selectedPaths, entry) },
                             onOpenGallery = { activeViewerPath = entry.file.absolutePath },
+                            onCropImage = { cropTarget = entry },
                             onOpenInTab = { onOpenInBrowserTab(entry) },
                             onOpenExternal = { onOpenExternal(entry) },
                             onSaveToGallery = { onSaveToGallery(listOf(entry)) },
@@ -889,6 +997,7 @@ private fun OmniVaultScreen(
                             },
                             onLongClick = { selectedPaths = togglePath(selectedPaths, entry) },
                             onOpenGallery = { activeViewerPath = entry.file.absolutePath },
+                            onCropImage = { cropTarget = entry },
                             onOpenInTab = { onOpenInBrowserTab(entry) },
                             onOpenExternal = { onOpenExternal(entry) },
                             onSaveToGallery = { onSaveToGallery(listOf(entry)) },
@@ -919,10 +1028,46 @@ private fun OmniVaultScreen(
                 },
                 onOpenExternal = { entry -> onOpenExternal(entry) },
                 onShare = { entry -> onShareFile(entry) },
+                onCrop = { entry -> cropTarget = entry },
                 onRename = { entry -> renameTarget = entry },
                 onDelete = { entry -> deleteConfirmTargets = listOf(entry) },
             )
         }
+    }
+
+    // Full-screen Built-in Image Crop Editor
+    cropTarget?.let { targetEntry ->
+        VaultImageCropScreen(
+            entry = targetEntry,
+            onDismiss = { cropTarget = null },
+            onSaveCrop = { rotationDeg, normRect, replaceOriginal ->
+                coroutineScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        VaultBitmapHelper.cropAndSave(
+                            context = context,
+                            sourceFile = targetEntry.file,
+                            rotationDegrees = rotationDeg,
+                            normRect = normRect,
+                            replaceOriginal = replaceOriginal,
+                        )
+                    }
+                    result.onSuccess { savedFile ->
+                        onRefreshVault(targetEntry.file)
+                        onRefreshVault(savedFile)
+                        if (activeViewerPath != null) {
+                            activeViewerPath = savedFile.absolutePath
+                        }
+                        cropTarget = null
+                        onNotifyStatus(
+                            if (replaceOriginal) "Replaced image in Private Vault"
+                            else "Saved cropped copy: ${savedFile.name}",
+                        )
+                    }.onFailure { err ->
+                        onNotifyStatus(err.message ?: "Failed to save cropped image")
+                    }
+                }
+            },
+        )
     }
 
     if (showImportDialog) {
@@ -1031,6 +1176,7 @@ private fun VaultMediaViewer(
     onOpenInTab: (VaultEntry) -> Unit,
     onOpenExternal: (VaultEntry) -> Unit,
     onShare: (VaultEntry) -> Unit,
+    onCrop: (VaultEntry) -> Unit,
     onRename: (VaultEntry) -> Unit,
     onDelete: (VaultEntry) -> Unit,
 ) {
@@ -1170,6 +1316,15 @@ private fun VaultMediaViewer(
                                 onOpenExternal(currentEntry)
                             },
                         )
+                        if (currentEntry.isImage) {
+                            DropdownMenuItem(
+                                text = { Text("Crop & Rotate") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onCrop(currentEntry)
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Rename") },
                             onClick = {
@@ -1223,9 +1378,16 @@ private fun VaultMediaViewer(
                         tint = Color.White,
                     )
                 }
-                IconButton(onClick = { onRename(currentEntry) }) {
+                IconButton(onClick = { onCrop(currentEntry) }) {
                     Icon(
                         painter = painterResource(iconsR.drawable.mozac_ic_edit_24),
+                        contentDescription = "Crop",
+                        tint = Color(0xFF38BDF8),
+                    )
+                }
+                IconButton(onClick = { onRename(currentEntry) }) {
+                    Icon(
+                        painter = painterResource(iconsR.drawable.mozac_ic_reading_list_24),
                         contentDescription = "Rename",
                         tint = Color.White,
                     )
@@ -1690,6 +1852,7 @@ private fun VaultGridCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onOpenGallery: () -> Unit,
+    onCropImage: () -> Unit,
     onOpenInTab: () -> Unit,
     onOpenExternal: () -> Unit,
     onSaveToGallery: () -> Unit,
@@ -1763,6 +1926,7 @@ private fun VaultGridCard(
                             entry = entry,
                             onDismiss = { menuExpanded = false },
                             onOpenGallery = onOpenGallery,
+                            onCropImage = onCropImage,
                             onOpenInTab = onOpenInTab,
                             onOpenExternal = onOpenExternal,
                             onSaveToGallery = onSaveToGallery,
@@ -1787,6 +1951,7 @@ private fun VaultListRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onOpenGallery: () -> Unit,
+    onCropImage: () -> Unit,
     onOpenInTab: () -> Unit,
     onOpenExternal: () -> Unit,
     onSaveToGallery: () -> Unit,
@@ -1862,6 +2027,7 @@ private fun VaultListRow(
                         entry = entry,
                         onDismiss = { menuExpanded = false },
                         onOpenGallery = onOpenGallery,
+                        onCropImage = onCropImage,
                         onOpenInTab = onOpenInTab,
                         onOpenExternal = onOpenExternal,
                         onSaveToGallery = onSaveToGallery,
@@ -1881,6 +2047,7 @@ private fun VaultItemDropdown(
     entry: VaultEntry,
     onDismiss: () -> Unit,
     onOpenGallery: () -> Unit,
+    onCropImage: () -> Unit,
     onOpenInTab: () -> Unit,
     onOpenExternal: () -> Unit,
     onSaveToGallery: () -> Unit,
@@ -1898,6 +2065,15 @@ private fun VaultItemDropdown(
                 onClick = {
                     onDismiss()
                     onOpenGallery()
+                },
+            )
+        }
+        if (entry.isImage) {
+            DropdownMenuItem(
+                text = { Text("Crop & Rotate") },
+                onClick = {
+                    onDismiss()
+                    onCropImage()
                 },
             )
         }
@@ -1947,5 +2123,486 @@ private fun VaultItemDropdown(
                 onDelete()
             },
         )
+    }
+}
+
+private enum class CropAspectPreset(val label: String, val ratio: Float?) {
+    FREE("Free", null),
+    SQUARE("1:1", 1f),
+    FOUR_THREE("4:3", 4f / 3f),
+    THREE_FOUR("3:4", 3f / 4f),
+    SIXTEEN_NINE("16:9", 16f / 9f),
+    NINE_SIXTEEN("9:16", 9f / 16f),
+}
+
+private enum class CropDragHandle {
+    NONE,
+    TOP_LEFT,
+    TOP_RIGHT,
+    BOTTOM_LEFT,
+    BOTTOM_RIGHT,
+    LEFT,
+    TOP,
+    RIGHT,
+    BOTTOM,
+    MOVE,
+}
+
+@Composable
+private fun VaultImageCropScreen(
+    entry: VaultEntry,
+    onDismiss: () -> Unit,
+    onSaveCrop: (rotationDegrees: Int, normRect: RectF, replaceOriginal: Boolean) -> Unit,
+) {
+    val density = LocalDensity.current
+    var rotationDegrees by remember { mutableIntStateOf(0) }
+    var selectedPreset by remember { mutableStateOf(CropAspectPreset.FREE) }
+    var normLeft by remember { mutableFloatStateOf(0.08f) }
+    var normTop by remember { mutableFloatStateOf(0.08f) }
+    var normRight by remember { mutableFloatStateOf(0.92f) }
+    var normBottom by remember { mutableFloatStateOf(0.92f) }
+    var showSaveChoiceDialog by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val baseBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        entry.file.absolutePath,
+        entry.lastModified,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            VaultBitmapHelper.decodeSampledOrientedImage(entry.file, 1600)
+        }
+    }
+
+    val displayBitmap = remember(baseBitmap, rotationDegrees) {
+        baseBitmap?.let { VaultBitmapHelper.rotateBitmap(it, rotationDegrees) }
+    }
+
+    BackHandler {
+        if (!isSaving) onDismiss()
+    }
+
+    fun applyAspectPreset(preset: CropAspectPreset, bmpW: Int, bmpH: Int) {
+        selectedPreset = preset
+        val ratio = preset.ratio ?: return
+        if (bmpW <= 0 || bmpH <= 0) return
+
+        val cx = ((normLeft + normRight) / 2f) * bmpW
+        val cy = ((normTop + normBottom) / 2f) * bmpH
+        var w = ((normRight - normLeft) * bmpW).coerceAtLeast(bmpW * 0.2f)
+        var h = w / ratio
+        if (h > bmpH * 0.9f) {
+            h = bmpH * 0.9f
+            w = h * ratio
+        }
+        if (w > bmpW * 0.9f) {
+            w = bmpW * 0.9f
+            h = w / ratio
+        }
+        val l = (cx - w / 2f).coerceIn(0f, (bmpW - w).coerceAtLeast(0f))
+        val t = (cy - h / 2f).coerceIn(0f, (bmpH - h).coerceAtLeast(0f))
+        normLeft = (l / bmpW).coerceIn(0f, 0.92f)
+        normTop = (t / bmpH).coerceIn(0f, 0.92f)
+        normRight = ((l + w) / bmpW).coerceIn(normLeft + 0.08f, 1f)
+        normBottom = ((t + h) / bmpH).coerceIn(normTop + 0.08f, 1f)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        // Crop Top Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = { if (!isSaving) onDismiss() },
+            ) {
+                Icon(
+                    painter = painterResource(iconsR.drawable.mozac_ic_back_24),
+                    contentDescription = "Cancel Crop",
+                    tint = Color.White,
+                )
+            }
+            Text(
+                text = "Crop & Rotate",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = {
+                    normLeft = 0.08f
+                    normTop = 0.08f
+                    normRight = 0.92f
+                    normBottom = 0.92f
+                    rotationDegrees = 0
+                    selectedPreset = CropAspectPreset.FREE
+                },
+                enabled = !isSaving,
+            ) {
+                Text("Reset", color = Color.White.copy(alpha = 0.85f))
+            }
+            TextButton(
+                onClick = {
+                    rotationDegrees = (rotationDegrees + 90) % 360
+                    normLeft = 0.08f
+                    normTop = 0.08f
+                    normRight = 0.92f
+                    normBottom = 0.92f
+                },
+                enabled = !isSaving && displayBitmap != null,
+            ) {
+                Text("Rotate 90°", color = Color(0xFF38BDF8))
+            }
+            IconButton(
+                onClick = { showSaveChoiceDialog = true },
+                enabled = !isSaving && displayBitmap != null,
+            ) {
+                Icon(
+                    painter = painterResource(iconsR.drawable.mozac_ic_checkmark_24),
+                    contentDescription = "Save Crop",
+                    tint = Color(0xFF34D399),
+                )
+            }
+        }
+
+        // Interactive Crop Canvas
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(16.dp)
+                .onSizeChanged { boxSize = it },
+            contentAlignment = Alignment.Center,
+        ) {
+            val bmp = displayBitmap
+            if (bmp == null) {
+                CircularProgressIndicator(color = Color.White)
+            } else {
+                val imageRect = remember(boxSize, bmp.width, bmp.height) {
+                    computeFittedImageRect(boxSize, bmp.width, bmp.height)
+                }
+                val touchHitPx = with(density) { 36.dp.toPx() }
+                val minCropPx = with(density) { 48.dp.toPx() }
+                var activeHandle by remember { mutableStateOf(CropDragHandle.NONE) }
+
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = entry.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(imageRect, selectedPreset, rotationDegrees) {
+                            if (imageRect.width <= 1f || imageRect.height <= 1f) return@pointerInput
+                            detectDragGestures(
+                                onDragStart = { start ->
+                                    val cL = imageRect.left + normLeft * imageRect.width
+                                    val cT = imageRect.top + normTop * imageRect.height
+                                    val cR = imageRect.left + normRight * imageRect.width
+                                    val cB = imageRect.top + normBottom * imageRect.height
+
+                                    activeHandle = detectCropHandle(
+                                        point = start,
+                                        l = cL,
+                                        t = cT,
+                                        r = cR,
+                                        b = cB,
+                                        hitRadius = touchHitPx,
+                                        allowEdges = selectedPreset.ratio == null,
+                                    )
+                                },
+                                onDragEnd = { activeHandle = CropDragHandle.NONE },
+                                onDragCancel = { activeHandle = CropDragHandle.NONE },
+                                onDrag = { change, dragAmount ->
+                                    if (activeHandle == CropDragHandle.NONE) return@detectDragGestures
+                                    change.consume()
+
+                                    var l = imageRect.left + normLeft * imageRect.width
+                                    var t = imageRect.top + normTop * imageRect.height
+                                    var r = imageRect.left + normRight * imageRect.width
+                                    var b = imageRect.top + normBottom * imageRect.height
+
+                                    val iL = imageRect.left
+                                    val iT = imageRect.top
+                                    val iR = imageRect.right
+                                    val iB = imageRect.bottom
+                                    val ratio = selectedPreset.ratio
+
+                                    when (activeHandle) {
+                                        CropDragHandle.MOVE -> {
+                                            val w = r - l
+                                            val h = b - t
+                                            val newL = (l + dragAmount.x).coerceIn(iL, (iR - w).coerceAtLeast(iL))
+                                            val newT = (t + dragAmount.y).coerceIn(iT, (iB - h).coerceAtLeast(iT))
+                                            l = newL
+                                            t = newT
+                                            r = newL + w
+                                            b = newT + h
+                                        }
+                                        CropDragHandle.TOP_LEFT -> {
+                                            l = (l + dragAmount.x).coerceIn(iL, r - minCropPx)
+                                            t = (t + dragAmount.y).coerceIn(iT, b - minCropPx)
+                                            if (ratio != null) {
+                                                val maxW = r - iL
+                                                val maxH = b - iT
+                                                var w = r - l
+                                                var h = w / ratio
+                                                if (h > maxH) {
+                                                    h = maxH
+                                                    w = h * ratio
+                                                }
+                                                if (w > maxW) {
+                                                    w = maxW
+                                                    h = w / ratio
+                                                }
+                                                l = r - max(w, minCropPx)
+                                                t = b - max(h, minCropPx / ratio)
+                                            }
+                                        }
+                                        CropDragHandle.TOP_RIGHT -> {
+                                            r = (r + dragAmount.x).coerceIn(l + minCropPx, iR)
+                                            t = (t + dragAmount.y).coerceIn(iT, b - minCropPx)
+                                            if (ratio != null) {
+                                                val maxW = iR - l
+                                                val maxH = b - iT
+                                                var w = r - l
+                                                var h = w / ratio
+                                                if (h > maxH) {
+                                                    h = maxH
+                                                    w = h * ratio
+                                                }
+                                                if (w > maxW) {
+                                                    w = maxW
+                                                    h = w / ratio
+                                                }
+                                                r = l + max(w, minCropPx)
+                                                t = b - max(h, minCropPx / ratio)
+                                            }
+                                        }
+                                        CropDragHandle.BOTTOM_LEFT -> {
+                                            l = (l + dragAmount.x).coerceIn(iL, r - minCropPx)
+                                            b = (b + dragAmount.y).coerceIn(t + minCropPx, iB)
+                                            if (ratio != null) {
+                                                val maxW = r - iL
+                                                val maxH = iB - t
+                                                var w = r - l
+                                                var h = w / ratio
+                                                if (h > maxH) {
+                                                    h = maxH
+                                                    w = h * ratio
+                                                }
+                                                if (w > maxW) {
+                                                    w = maxW
+                                                    h = w / ratio
+                                                }
+                                                l = r - max(w, minCropPx)
+                                                b = t + max(h, minCropPx / ratio)
+                                            }
+                                        }
+                                        CropDragHandle.BOTTOM_RIGHT -> {
+                                            r = (r + dragAmount.x).coerceIn(l + minCropPx, iR)
+                                            b = (b + dragAmount.y).coerceIn(t + minCropPx, iB)
+                                            if (ratio != null) {
+                                                val maxW = iR - l
+                                                val maxH = iB - t
+                                                var w = r - l
+                                                var h = w / ratio
+                                                if (h > maxH) {
+                                                    h = maxH
+                                                    w = h * ratio
+                                                }
+                                                if (w > maxW) {
+                                                    w = maxW
+                                                    h = w / ratio
+                                                }
+                                                r = l + max(w, minCropPx)
+                                                b = t + max(h, minCropPx / ratio)
+                                            }
+                                        }
+                                        CropDragHandle.LEFT -> l = (l + dragAmount.x).coerceIn(iL, r - minCropPx)
+                                        CropDragHandle.RIGHT -> r = (r + dragAmount.x).coerceIn(l + minCropPx, iR)
+                                        CropDragHandle.TOP -> t = (t + dragAmount.y).coerceIn(iT, b - minCropPx)
+                                        CropDragHandle.BOTTOM -> b = (b + dragAmount.y).coerceIn(t + minCropPx, iB)
+                                        CropDragHandle.NONE -> Unit
+                                    }
+
+                                    normLeft = ((l - iL) / imageRect.width).coerceIn(0f, 1f)
+                                    normTop = ((t - iT) / imageRect.height).coerceIn(0f, 1f)
+                                    normRight = ((r - iL) / imageRect.width).coerceIn(normLeft + 0.02f, 1f)
+                                    normBottom = ((b - iT) / imageRect.height).coerceIn(normTop + 0.02f, 1f)
+                                },
+                            )
+                        },
+                ) {
+                    if (imageRect.width <= 1f || imageRect.height <= 1f) return@Canvas
+                    val l = imageRect.left + normLeft * imageRect.width
+                    val t = imageRect.top + normTop * imageRect.height
+                    val r = imageRect.left + normRight * imageRect.width
+                    val b = imageRect.top + normBottom * imageRect.height
+                    val cropW = r - l
+                    val cropH = b - t
+
+                    // Outer dark scrim framed cleanly using even-odd path
+                    val overlayPath = Path().apply {
+                        addRect(androidx.compose.ui.geometry.Rect(imageRect.left, imageRect.top, imageRect.right, imageRect.bottom))
+                        addRect(androidx.compose.ui.geometry.Rect(l, t, r, b))
+                        fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                    }
+                    drawPath(overlayPath, color = Color.Black.copy(alpha = 0.62f))
+
+                    // Crop rectangle border
+                    drawRect(
+                        color = Color.White,
+                        topLeft = Offset(l, t),
+                        size = Size(cropW, cropH),
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+
+                    // Rule-of-thirds gridlines
+                    val gridColor = Color.White.copy(alpha = 0.35f)
+                    val gridStroke = 1.dp.toPx()
+                    for (i in 1..2) {
+                        val gx = l + (cropW * i / 3f)
+                        drawLine(gridColor, Offset(gx, t), Offset(gx, b), strokeWidth = gridStroke)
+                        val gy = t + (cropH * i / 3f)
+                        drawLine(gridColor, Offset(l, gy), Offset(r, gy), strokeWidth = gridStroke)
+                    }
+
+                    // Highlighted cyan corner brackets
+                    val cornerColor = Color(0xFF38BDF8)
+                    val arm = min(22.dp.toPx(), min(cropW, cropH) / 3f)
+                    val cornerStroke = 4.dp.toPx()
+                    drawLine(cornerColor, Offset(l, t), Offset(l + arm, t), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+                    drawLine(cornerColor, Offset(l, t), Offset(l, t + arm), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+
+                    drawLine(cornerColor, Offset(r - arm, t), Offset(r, t), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+                    drawLine(cornerColor, Offset(r, t), Offset(r, t + arm), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+
+                    drawLine(cornerColor, Offset(l, b), Offset(l + arm, b), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+                    drawLine(cornerColor, Offset(l, b - arm), Offset(l, b), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+
+                    drawLine(cornerColor, Offset(r - arm, b), Offset(r, b), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+                    drawLine(cornerColor, Offset(r, b - arm), Offset(r, b), strokeWidth = cornerStroke, cap = StrokeCap.Round)
+                }
+            }
+        }
+
+        // Aspect Ratio Preset Chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CropAspectPreset.entries.forEach { preset ->
+                FilterChip(
+                    selected = selectedPreset == preset,
+                    onClick = {
+                        val bmp = displayBitmap ?: return@FilterChip
+                        applyAspectPreset(preset, bmp.width, bmp.height)
+                    },
+                    label = { Text(preset.label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        labelColor = Color.White,
+                        selectedLabelColor = Color.Black,
+                        selectedContainerColor = Color(0xFF38BDF8),
+                    ),
+                )
+            }
+        }
+    }
+
+    if (showSaveChoiceDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isSaving) showSaveChoiceDialog = false },
+            title = { Text("Save Cropped Image") },
+            text = {
+                Text("Save as a new copy inside your Private Vault or replace the original file?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSaveChoiceDialog = false
+                        isSaving = true
+                        onSaveCrop(
+                            rotationDegrees,
+                            RectF(normLeft, normTop, normRight, normBottom),
+                            false,
+                        )
+                    },
+                ) {
+                    Text("Save Copy")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showSaveChoiceDialog = false
+                        isSaving = true
+                        onSaveCrop(
+                            rotationDegrees,
+                            RectF(normLeft, normTop, normRight, normBottom),
+                            true,
+                        )
+                    },
+                ) {
+                    Text("Replace Original")
+                }
+            },
+        )
+    }
+}
+
+private fun computeFittedImageRect(container: IntSize, imgW: Int, imgH: Int): androidx.compose.ui.geometry.Rect {
+    if (container.width <= 0 || container.height <= 0 || imgW <= 0 || imgH <= 0) {
+        return androidx.compose.ui.geometry.Rect.Zero
+    }
+    val cw = container.width.toFloat()
+    val ch = container.height.toFloat()
+    val scale = min(cw / imgW.toFloat(), ch / imgH.toFloat())
+    val drawnW = imgW * scale
+    val drawnH = imgH * scale
+    val left = (cw - drawnW) / 2f
+    val top = (ch - drawnH) / 2f
+    return androidx.compose.ui.geometry.Rect(left, top, left + drawnW, top + drawnH)
+}
+
+private fun detectCropHandle(
+    point: Offset,
+    l: Float,
+    t: Float,
+    r: Float,
+    b: Float,
+    hitRadius: Float,
+    allowEdges: Boolean,
+): CropDragHandle {
+    fun near(ax: Float, ay: Float): Boolean =
+        abs(point.x - ax) <= hitRadius && abs(point.y - ay) <= hitRadius
+
+    return when {
+        near(l, t) -> CropDragHandle.TOP_LEFT
+        near(r, t) -> CropDragHandle.TOP_RIGHT
+        near(l, b) -> CropDragHandle.BOTTOM_LEFT
+        near(r, b) -> CropDragHandle.BOTTOM_RIGHT
+        allowEdges && abs(point.x - l) <= hitRadius && point.y in t..b -> CropDragHandle.LEFT
+        allowEdges && abs(point.x - r) <= hitRadius && point.y in t..b -> CropDragHandle.RIGHT
+        allowEdges && abs(point.y - t) <= hitRadius && point.x in l..r -> CropDragHandle.TOP
+        allowEdges && abs(point.y - b) <= hitRadius && point.x in l..r -> CropDragHandle.BOTTOM
+        point.x in l..r && point.y in t..b -> CropDragHandle.MOVE
+        else -> CropDragHandle.NONE
     }
 }
