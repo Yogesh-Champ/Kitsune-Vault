@@ -229,6 +229,7 @@ object PrivateVaultStorage {
         }
 
         val mime = guessMimeType(file)
+        val exportName = buildNameWithMimeExtension(file.name, mime)
         val isImage = mime.startsWith("image/")
         val isVideo = mime.startsWith("video/")
 
@@ -248,7 +249,7 @@ object PrivateVaultStorage {
                 }
 
                 val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, exportName)
                     put(MediaStore.MediaColumns.MIME_TYPE, mime)
                     put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -284,7 +285,7 @@ object PrivateVaultStorage {
                     else -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 }
                 if (!baseDir.exists()) baseDir.mkdirs()
-                val target = allocateUniqueFile(baseDir, file.name)
+                val target = allocateUniqueFile(baseDir, exportName)
                 file.inputStream().use { input ->
                     FileOutputStream(target).use { out -> input.copyTo(out) }
                 }
@@ -386,30 +387,132 @@ object PrivateVaultStorage {
         return sniffMagicMimeType(file) ?: "application/octet-stream"
     }
 
-    private val GENERIC_BINARY_EXTENSIONS = setOf("bin", "dat", "tmp", "part", "download", "file", "raw")
+    private val GENERIC_BINARY_EXTENSIONS = setOf(
+        "bin", "dat", "tmp", "part", "download", "file", "raw", "octet-stream", "unknown",
+    )
+
+    private val RECOGNIZED_EXTENSIONS = setOf(
+        "jpg", "jpeg", "jpe", "jfif", "png", "apng", "webp", "gif", "bmp", "dib",
+        "heic", "heif", "hif", "avif", "jxl", "ico", "svg",
+        "mp4", "m4v", "f4v", "mov", "qt", "webm", "mkv", "avi", "3gp", "3gpp",
+        "3g2", "ts", "m2ts", "mts", "flv", "wmv", "asf", "mpg", "mpeg", "mpe", "ogv",
+        "mp3", "m4a", "aac", "wav", "ogg", "opus", "flac",
+        "pdf", "txt", "log", "csv", "json", "xml", "html", "htm",
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "rar", "7z", "tar", "gz", "apk",
+    )
+
+    fun hasRecognizedExtension(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        return ext.isNotEmpty() && ext !in GENERIC_BINARY_EXTENSIONS &&
+            (ext in RECOGNIZED_EXTENSIONS || MimeTypeMap.getSingleton().hasExtension(ext))
+    }
+
+    fun resolveVaultTargetFile(
+        targetDir: File,
+        desiredName: String,
+        contentFile: File,
+        expectedContentType: String? = null,
+        responseContentType: String? = null,
+        contentDisposition: String? = null,
+    ): File {
+        val cleanDesired = sanitizeFileName(desiredName.ifBlank { "download_${System.currentTimeMillis()}" })
+        if (hasRecognizedExtension(cleanDesired)) {
+            return allocateUniqueFile(targetDir, cleanDesired)
+        }
+
+        val dispExt = extractExtensionFromDisposition(contentDisposition)
+        if (!dispExt.isNullOrBlank()) {
+            val base = stripGenericExtension(cleanDesired)
+            return allocateUniqueFile(targetDir, "$base.$dispExt")
+        }
+
+        val sniffedMime = sniffMagicMimeType(contentFile)
+        val cleanRespMime = cleanMime(responseContentType)
+        val cleanExpectedMime = cleanMime(expectedContentType)
+        val resolvedMime = sniffedMime
+            ?: cleanRespMime?.takeIf { it != "application/octet-stream" }
+            ?: cleanExpectedMime?.takeIf { it != "application/octet-stream" }
+
+        val inferredExt = extensionForMimeType(resolvedMime)
+        if (inferredExt.isNullOrBlank()) {
+            return allocateUniqueFile(targetDir, cleanDesired)
+        }
+        val base = stripGenericExtension(cleanDesired)
+        return allocateUniqueFile(targetDir, "$base.$inferredExt")
+    }
+
+    private fun buildNameWithMimeExtension(name: String, mime: String): String {
+        if (hasRecognizedExtension(name)) return name
+        val ext = extensionForMimeType(mime) ?: return name
+        val base = stripGenericExtension(name)
+        return "$base.$ext"
+    }
+
+    private fun stripGenericExtension(name: String): String {
+        val dot = name.lastIndexOf('.')
+        if (dot <= 0) return name
+        val ext = name.substring(dot + 1).lowercase(Locale.US)
+        return if (ext in GENERIC_BINARY_EXTENSIONS || ext.contains(':')) {
+            name.substring(0, dot).ifBlank { name }
+        } else {
+            name
+        }
+    }
+
+    private fun cleanMime(raw: String?): String? {
+        val stripped = raw?.substringBefore(';')?.trim()?.lowercase(Locale.US)
+        return stripped?.takeIf { it.isNotBlank() && it != "binary/octet-stream" && it != "application/unknown" }
+    }
+
+    private fun extractExtensionFromDisposition(contentDisposition: String?): String? {
+        if (contentDisposition.isNullOrBlank()) return null
+        val match = Regex("""filename[*]?=(?:UTF-8''|")?([^";\r\n]+)""", RegexOption.IGNORE_CASE)
+            .find(contentDisposition) ?: return null
+        val rawName = Uri.decode(match.groupValues[1].trim().trim('"'))
+        val ext = rawName.substringAfterLast('.', "").lowercase(Locale.US)
+        return ext.takeIf { it.isNotEmpty() && hasRecognizedExtension("a.$it") }
+    }
+
+    private fun extensionForMimeType(mime: String?): String? {
+        val clean = cleanMime(mime) ?: return null
+        return when (clean) {
+            "image/jpeg", "image/jpg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            "image/bmp", "image/x-ms-bmp" -> "bmp"
+            "image/heic", "image/heif" -> "heic"
+            "image/avif" -> "avif"
+            "image/svg+xml" -> "svg"
+            "video/mp4" -> "mp4"
+            "video/webm" -> "webm"
+            "video/x-matroska", "video/mkv" -> "mkv"
+            "video/quicktime" -> "mov"
+            "video/x-msvideo" -> "avi"
+            "video/3gpp", "video/3gpp2" -> "3gp"
+            "video/mp2t" -> "ts"
+            "video/x-flv" -> "flv"
+            "video/x-ms-wmv" -> "wmv"
+            "video/mpeg" -> "mpg"
+            "video/ogg" -> "ogv"
+            "audio/mpeg" -> "mp3"
+            "audio/mp4" -> "m4a"
+            "audio/wav", "audio/x-wav" -> "wav"
+            "audio/ogg" -> "ogg"
+            "audio/flac" -> "flac"
+            "application/pdf" -> "pdf"
+            "application/zip" -> "zip"
+            else -> MimeTypeMap.getSingleton().getExtensionFromMimeType(clean)
+        }
+    }
 
     private fun normalizeExtensionFromContent(destDir: File, targetFile: File, tempFile: File): File {
-        val ext = targetFile.extension.lowercase(Locale.US)
-        if (ext.isNotEmpty() && ext !in GENERIC_BINARY_EXTENSIONS) return targetFile
-        val sniffedMime = sniffMagicMimeType(tempFile) ?: return targetFile
-        val inferredExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(sniffedMime)
-            ?: when (sniffedMime) {
-                "image/jpeg" -> "jpg"
-                "image/png" -> "png"
-                "image/webp" -> "webp"
-                "image/gif" -> "gif"
-                "image/heic" -> "heic"
-                "image/avif" -> "avif"
-                "video/mp4" -> "mp4"
-                "video/webm" -> "webm"
-                "video/x-matroska" -> "mkv"
-                "video/quicktime" -> "mov"
-                "application/pdf" -> "pdf"
-                else -> null
-            }
-        if (inferredExt.isNullOrBlank()) return targetFile
-        val base = if (ext.isNotEmpty()) targetFile.nameWithoutExtension else targetFile.name
-        return allocateUniqueFile(destDir, "$base.$inferredExt")
+        if (hasRecognizedExtension(targetFile.name)) return targetFile
+        return resolveVaultTargetFile(
+            targetDir = destDir,
+            desiredName = targetFile.name,
+            contentFile = tempFile,
+        )
     }
 
     private fun sniffMagicMimeType(file: File): String? {
@@ -463,7 +566,17 @@ object PrivateVaultStorage {
         if (read >= 8 && b0 == 0x30 && b1 == 0x26 && b2 == 0xB2 && b3 == 0x75) return "video/x-ms-wmv"
         if (b0 == 0x00 && b1 == 0x00 && b2 == 0x01 && (b3 == 0xBA || b3 == 0xB3)) return "video/mpeg"
         if (read >= 189 && b0 == 0x47 && (buf[188].toInt() and 0xFF) == 0x47) return "video/mp2t"
+        if (b0 == 0x4F && b1 == 0x67 && b2 == 0x67 && b3 == 0x53) {
+            val headStr = String(buf, 0, minOf(read, 96), Charsets.ISO_8859_1).lowercase(Locale.US)
+            return if (headStr.contains("theora")) "video/ogg" else "audio/ogg"
+        }
+        if (b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46 && read >= 12 &&
+            String(buf, 8, 4, Charsets.US_ASCII) == "WAVE"
+        ) return "audio/wav"
+        if (b0 == 0x66 && b1 == 0x4C && b2 == 0x61 && b3 == 0x43) return "audio/flac"
+        if ((b0 == 0x49 && b1 == 0x44 && b2 == 0x33) || (b0 == 0xFF && (b1 and 0xE0) == 0xE0)) return "audio/mpeg"
         if (read >= 5 && String(buf, 0, 5, Charsets.US_ASCII) == "%PDF-") return "application/pdf"
+        if (b0 == 0x50 && b1 == 0x4B && b2 == 0x03 && b3 == 0x04) return "application/zip"
         val textHead = String(buf, 0, minOf(read, 64), Charsets.UTF_8).trimStart().lowercase(Locale.US)
         if (textHead.startsWith("<svg") || (textHead.startsWith("<?xml") && textHead.contains("<svg"))) {
             return "image/svg+xml"

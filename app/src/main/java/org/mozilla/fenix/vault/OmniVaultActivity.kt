@@ -25,10 +25,17 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.text.format.DateUtils
 import android.util.LruCache
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.VideoView
+import android.view.TextureView
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -55,6 +62,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -112,6 +121,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -215,10 +225,12 @@ private object VaultBitmapHelper {
         ) {
             sample *= 2
         }
-        val raw = BitmapFactory.decodeFile(
-            file.absolutePath,
-            BitmapFactory.Options().apply { inSampleSize = sample },
-        ) ?: decodeWithImageDecoder(file, targetSize) ?: return null
+        val raw = runCatching {
+            BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            )
+        }.getOrNull() ?: decodeWithImageDecoder(file, targetSize) ?: return null
 
         val orientation = runCatching {
             ExifInterface(file.absolutePath).getAttributeInt(
@@ -460,6 +472,7 @@ class OmniVaultActivity : ComponentActivity() {
             intent?.getBooleanExtra(EXTRA_PICKER_MODE, false) == true
         val allowMultiple = intent?.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) == true
         val mimeFilter = intent?.getStringArrayExtra(PrivateVaultStorage.EXTRA_MIME_TYPES)
+        val initialOpenPath = intent?.getStringExtra(EXTRA_OPEN_PATH)
 
         setContent {
             FirefoxTheme {
@@ -467,6 +480,7 @@ class OmniVaultActivity : ComponentActivity() {
                     isPickerMode = isPickerMode,
                     allowMultiple = allowMultiple,
                     mimeFilter = mimeFilter,
+                    initialOpenPath = initialOpenPath,
                     refreshTrigger = refreshSignal,
                     statusMessage = statusMessage,
                     offerDeleteOriginal = offerDeleteOriginal && pendingImportedSourceUris.isNotEmpty(),
@@ -687,6 +701,7 @@ class OmniVaultActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_PICKER_MODE = "extra_picker_mode"
+        const val EXTRA_OPEN_PATH = "extra_open_path"
         const val RESULT_OPEN_IN_TAB_URI = "result_open_in_tab_uri"
     }
 }
@@ -697,6 +712,7 @@ private fun OmniVaultScreen(
     isPickerMode: Boolean,
     allowMultiple: Boolean,
     mimeFilter: Array<String>?,
+    initialOpenPath: String? = null,
     refreshTrigger: Int,
     statusMessage: String?,
     offerDeleteOriginal: Boolean,
@@ -737,7 +753,11 @@ private fun OmniVaultScreen(
     var moveTargets by remember { mutableStateOf<List<VaultEntry>?>(null) }
     var renameTarget by remember { mutableStateOf<VaultEntry?>(null) }
     var deleteConfirmTargets by remember { mutableStateOf<List<VaultEntry>?>(null) }
-    var activeViewerPath by remember { mutableStateOf<String?>(null) }
+    var activeViewerPath by remember(initialOpenPath) {
+        mutableStateOf(
+            initialOpenPath?.takeIf { File(it).isFile && PrivateVaultStorage.guessMimeType(File(it)).let { m -> m.startsWith("image/") || m.startsWith("video/") } },
+        )
+    }
     var cropTarget by remember { mutableStateOf<VaultEntry?>(null) }
 
     val isAtRoot = remember(currentDir, rootDir) {
@@ -2083,6 +2103,7 @@ private fun VaultZoomableImagePage(
     }
 }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun VaultVideoPlayerPage(
     entry: VaultEntry,
@@ -2091,50 +2112,87 @@ private fun VaultVideoPlayerPage(
     onToggleChrome: () -> Unit,
     onOpenExternal: () -> Unit,
 ) {
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-    var isPrepared by remember { mutableStateOf(false) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var currentPosMs by remember { mutableIntStateOf(0) }
-    var durationMs by remember { mutableIntStateOf(0) }
-    var isScrubbing by remember { mutableStateOf(false) }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var isPrepared by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    var isPlaying by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    var currentPosMs by remember(entry.file.absolutePath) { mutableLongStateOf(0L) }
+    var durationMs by remember(entry.file.absolutePath) { mutableLongStateOf(0L) }
+    var isScrubbing by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    var isMuted by remember(entry.file.absolutePath) { mutableStateOf(false) }
+    var playbackSpeed by remember(entry.file.absolutePath) { mutableFloatStateOf(1f) }
+    var videoAspectRatio by remember(entry.file.absolutePath) { mutableFloatStateOf(16f / 9f) }
+    var errorText by remember(entry.file.absolutePath) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(isActivePage, isPrepared) {
-        val vv = videoViewRef ?: return@LaunchedEffect
-        if (!isPrepared) return@LaunchedEffect
-        if (isActivePage) {
-            runCatching {
-                vv.start()
-                isPlaying = true
+    val exoPlayer = remember(entry.file.absolutePath) {
+        val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val extractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+        ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractorsFactory))
+            .build()
+            .apply {
+                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                setMediaItem(MediaItem.fromUri(Uri.fromFile(entry.file)))
+                prepare()
             }
-        } else {
-            runCatching {
-                if (vv.isPlaying) {
-                    vv.pause()
-                }
-                isPlaying = false
-            }
-        }
     }
 
-    LaunchedEffect(isActivePage, isPlaying, isPrepared) {
-        while (isActivePage && isPrepared) {
-            val vv = videoViewRef
-            if (vv != null && !isScrubbing) {
-                currentPosMs = vv.currentPosition.coerceAtLeast(0)
-                if (durationMs <= 0) {
-                    durationMs = vv.duration.coerceAtLeast(0)
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    isPrepared = true
+                    val d = exoPlayer.duration
+                    if (d != C.TIME_UNSET && d > 0L) durationMs = d
+                } else if (playbackState == Player.STATE_ENDED) {
+                    isPlaying = false
+                    if (durationMs > 0L) currentPosMs = durationMs
                 }
-                isPlaying = runCatching { vv.isPlaying }.getOrDefault(false)
             }
-            delay(250L)
-        }
-    }
 
-    DisposableEffect(entry.file.absolutePath) {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                    if (ratio > 0.05f && ratio.isFinite()) {
+                        videoAspectRatio = ratio
+                    }
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                errorText = "Unable to decode this video (${error.errorCodeName}). You can open it in VLC or your phone's player."
+            }
+        }
+        exoPlayer.addListener(listener)
         onDispose {
-            runCatching { videoViewRef?.stopPlayback() }
-            videoViewRef = null
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(isActivePage) {
+        exoPlayer.playWhenReady = isActivePage
+    }
+
+    LaunchedEffect(isMuted) {
+        exoPlayer.volume = if (isMuted) 0f else 1f
+    }
+
+    LaunchedEffect(playbackSpeed) {
+        exoPlayer.setPlaybackSpeed(playbackSpeed)
+    }
+
+    LaunchedEffect(isActivePage, isPrepared, isPlaying) {
+        while (isActivePage && isPrepared) {
+            if (!isScrubbing) {
+                currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val d = exoPlayer.duration
+                if (d != C.TIME_UNSET && d > 0L) durationMs = d
+            }
+            delay(200L)
         }
     }
 
@@ -2146,47 +2204,29 @@ private fun VaultVideoPlayerPage(
             },
         contentAlignment = Alignment.Center,
     ) {
-        AndroidView(
+        BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                val container = FrameLayout(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                }
-                val vv = VideoView(ctx).apply {
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        Gravity.CENTER,
-                    )
-                    setOnPreparedListener { mp ->
-                        durationMs = mp.duration.coerceAtLeast(0)
-                        isPrepared = true
-                        if (isActivePage) {
-                            start()
-                            isPlaying = true
-                        } else {
-                            seekTo(1)
-                            isPlaying = false
-                        }
+            contentAlignment = Alignment.Center,
+        ) {
+            val containerRatio = (maxWidth.value / maxHeight.value.coerceAtLeast(1f)).coerceAtLeast(0.1f)
+            val targetRatio = videoAspectRatio.coerceIn(0.2f, 5f)
+            val fitModifier = if (targetRatio >= containerRatio) {
+                Modifier.fillMaxWidth().aspectRatio(targetRatio)
+            } else {
+                Modifier.fillMaxHeight().aspectRatio(targetRatio)
+            }
+            AndroidView(
+                modifier = fitModifier,
+                factory = { ctx ->
+                    TextureView(ctx).also { tv ->
+                        exoPlayer.setVideoTextureView(tv)
                     }
-                    setOnCompletionListener {
-                        isPlaying = false
-                        currentPosMs = durationMs
-                    }
-                    setOnErrorListener { _, _, _ ->
-                        errorText = "Unable to play this video format inside the built-in player."
-                        true
-                    }
-                    setVideoURI(Uri.fromFile(entry.file))
-                }
-                videoViewRef = vv
-                container.addView(vv)
-                container
-            },
-        )
+                },
+                update = { tv ->
+                    exoPlayer.setVideoTextureView(tv)
+                },
+            )
+        }
 
         if (!isPrepared && errorText == null) {
             CircularProgressIndicator(color = Color.White)
@@ -2194,7 +2234,7 @@ private fun VaultVideoPlayerPage(
 
         errorText?.let { err ->
             Surface(
-                color = Color.Black.copy(alpha = 0.82f),
+                color = Color.Black.copy(alpha = 0.85f),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.padding(24.dp),
             ) {
@@ -2209,7 +2249,7 @@ private fun VaultVideoPlayerPage(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Button(onClick = onOpenExternal) {
-                        Text("Open with Phone Gallery")
+                        Text("Open with VLC / Gallery")
                     }
                 }
             }
@@ -2234,9 +2274,8 @@ private fun VaultVideoPlayerPage(
                     ) {
                         IconButton(
                             onClick = {
-                                val vv = videoViewRef ?: return@IconButton
-                                val next = (vv.currentPosition - 10_000).coerceAtLeast(0)
-                                vv.seekTo(next)
+                                val next = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(next)
                                 currentPosMs = next
                             },
                             modifier = Modifier.size(48.dp),
@@ -2255,13 +2294,13 @@ private fun VaultVideoPlayerPage(
                     ) {
                         IconButton(
                             onClick = {
-                                val vv = videoViewRef ?: return@IconButton
-                                if (vv.isPlaying) {
-                                    vv.pause()
-                                    isPlaying = false
+                                if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                                    exoPlayer.seekTo(0L)
+                                    exoPlayer.playWhenReady = true
+                                } else if (exoPlayer.isPlaying) {
+                                    exoPlayer.pause()
                                 } else {
-                                    vv.start()
-                                    isPlaying = true
+                                    exoPlayer.play()
                                 }
                             },
                             modifier = Modifier.size(64.dp),
@@ -2284,9 +2323,9 @@ private fun VaultVideoPlayerPage(
                     ) {
                         IconButton(
                             onClick = {
-                                val vv = videoViewRef ?: return@IconButton
-                                val next = (vv.currentPosition + 10_000).coerceAtMost(durationMs)
-                                vv.seekTo(next)
+                                val maxDur = durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                val next = (exoPlayer.currentPosition + 10_000L).coerceAtMost(maxDur)
+                                exoPlayer.seekTo(next)
                                 currentPosMs = next
                             },
                             modifier = Modifier.size(48.dp),
@@ -2300,28 +2339,28 @@ private fun VaultVideoPlayerPage(
                     }
                 }
 
-                // Bottom Seekbar
+                // Bottom Seekbar + Speed & Mute controls
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f)),
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
                             ),
                         )
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
-                    val safeMax = durationMs.coerceAtLeast(1).toFloat()
+                    val safeMax = durationMs.coerceAtLeast(1L).toFloat()
                     Slider(
-                        value = currentPosMs.coerceIn(0, safeMax.toInt()).toFloat(),
+                        value = currentPosMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
                         onValueChange = { pos ->
                             isScrubbing = true
-                            currentPosMs = pos.toInt()
+                            currentPosMs = pos.toLong()
                         },
                         onValueChangeFinished = {
-                            videoViewRef?.seekTo(currentPosMs)
+                            exoPlayer.seekTo(currentPosMs)
                             isScrubbing = false
                         },
                         valueRange = 0f..safeMax,
@@ -2334,17 +2373,48 @@ private fun VaultVideoPlayerPage(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = formatDurationMs(currentPosMs),
+                            text = "${formatDurationMs(currentPosMs)} / ${formatDurationMs(durationMs)}",
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall,
                         )
-                        Text(
-                            text = formatDurationMs(durationMs),
-                            color = Color.White.copy(alpha = 0.8f),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                onClick = {
+                                    playbackSpeed = when (playbackSpeed) {
+                                        1f -> 1.5f
+                                        1.5f -> 2f
+                                        else -> 1f
+                                    }
+                                },
+                                color = Color.White.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text(
+                                    text = if (playbackSpeed == 1f) "1x" else "${playbackSpeed}x",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                            Surface(
+                                onClick = { isMuted = !isMuted },
+                                color = Color.White.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Text(
+                                    text = if (isMuted) "Muted" else "Sound",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2352,12 +2422,12 @@ private fun VaultVideoPlayerPage(
     }
 }
 
-private fun formatDurationMs(ms: Int): String {
-    val totalSec = (ms / 1000).coerceAtLeast(0)
-    val hrs = totalSec / 3600
-    val mins = (totalSec % 3600) / 60
-    val secs = totalSec % 60
-    return if (hrs > 0) {
+private fun formatDurationMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val hrs = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return if (hrs > 0L) {
         String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
     } else {
         String.format(Locale.US, "%02d:%02d", mins, secs)

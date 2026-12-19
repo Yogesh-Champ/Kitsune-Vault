@@ -58,7 +58,7 @@
   <!-- Text for the menu button to remove a recently saved bookmark from the user's home screen -->
   <string name="home_bookmarks_menu_item_remove">Bain</string>
   <!-- About content. %1$s is the name of the app (for example "Kitsune Vault"). -->
-  <string name="about_content" tools:ignore="BrandUsage">Is é @forkmaintainers a tháirgeann %1$s.</string>
+  <string name="about_content" tools:ignore="BrandUsage">Is é @Yogesh-Champ a tháirgeann %1$s.</string>
   <!--
     Private Browsing
 

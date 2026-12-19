@@ -72,7 +72,7 @@
   <!-- Text for the menu button to remove a recently saved bookmark from the user's home screen -->
   <string name="home_bookmarks_menu_item_remove">削除</string>
   <!-- About content. %1$s is the name of the app (for example "Kitsune Vault"). -->
-  <string name="about_content" tools:ignore="BrandUsage">%1$s は @forkmaintainers の製品です。</string>
+  <string name="about_content" tools:ignore="BrandUsage">%1$s は @Yogesh-Champ の製品です。</string>
   <!--
     Private Browsing
 

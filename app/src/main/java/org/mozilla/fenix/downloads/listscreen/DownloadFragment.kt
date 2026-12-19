@@ -173,7 +173,20 @@ class DownloadFragment : Fragment(), SystemInsetsPaddedFragment {
     }
 
     private fun openItem(item: FileItem) {
-        context?.let {
+        context?.let { ctx ->
+            if (PrivateVaultStorage.isVaultDirectory(ctx, item.directoryPath)) {
+                val targetFile = File(item.filePath)
+                if (targetFile.isFile) {
+                    val mime = PrivateVaultStorage.guessMimeType(targetFile)
+                    if (mime.startsWith("image/") || mime.startsWith("video/")) {
+                        val intent = Intent(ctx, OmniVaultActivity::class.java).apply {
+                            putExtra(OmniVaultActivity.EXTRA_OPEN_PATH, targetFile.absolutePath)
+                        }
+                        omniVaultLauncher.launch(intent)
+                        return
+                    }
+                }
+            }
             val fileUtils =
                 DefaultDownloadFileUtils(
                     context = requireContext(),
@@ -205,7 +218,7 @@ class DownloadFragment : Fragment(), SystemInsetsPaddedFragment {
                             SnackbarState(
                                 message =
                                     getCannotOpenFileErrorMessage(
-                                        context = it,
+                                        context = ctx,
                                         filePath = item.filePath,
                                     )
                             ),

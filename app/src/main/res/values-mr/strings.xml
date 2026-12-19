@@ -20,7 +20,7 @@
   <!-- Placeholder text shown in the search bar before a user enters text for the default engine -->
   <string name="search_hint">शोधा किंवा पत्ता द्या</string>
   <!-- About content. %1$s is the name of the app (for example "Kitsune Vault"). -->
-  <string name="about_content" tools:ignore="BrandUsage">%1$s @forkmaintainers द्वारा निर्मित केले गेले आहे.</string>
+  <string name="about_content" tools:ignore="BrandUsage">%1$s @Yogesh-Champ द्वारा निर्मित केले गेले आहे.</string>
   <!--
     Home screen icons - Long press shortcuts
 

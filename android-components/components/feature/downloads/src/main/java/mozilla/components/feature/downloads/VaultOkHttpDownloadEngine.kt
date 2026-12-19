@@ -23,6 +23,7 @@ import mozilla.components.concept.fetch.Client
 import mozilla.components.concept.fetch.MutableHeaders
 import mozilla.components.concept.fetch.Request
 import mozilla.components.concept.fetch.Response
+import mozilla.components.support.utils.PrivateVaultStorage
 import okhttp3.CacheControl
 import okhttp3.Call
 import okhttp3.ConnectionPool
@@ -138,6 +139,8 @@ object VaultOkHttpDownloadEngine {
     internal data class DownloadResult(
         val handled: Boolean,
         val totalBytes: Long = 0L,
+        val resolvedFileName: String? = null,
+        val resolvedMimeType: String? = null,
     )
 
     /**
@@ -185,6 +188,7 @@ object VaultOkHttpDownloadEngine {
 
         val statusCode = firstResp.code
         val respContentType = firstResp.header("Content-Type")?.lowercase()?.trim().orEmpty()
+        val respContentDisposition = firstResp.header("Content-Disposition")
         val expectedMime = expectedContentType?.lowercase()?.trim().orEmpty()
 
         val needsBrowserAuth = statusCode == HTTP_UNAUTHORIZED ||
@@ -211,7 +215,6 @@ object VaultOkHttpDownloadEngine {
         }
 
         targetDir.mkdirs()
-        val finalFile = File(targetDir, fileName)
         val tempFile = File(targetDir, ".dl_part_${System.currentTimeMillis()}_$fileName")
         val startMs = SystemClock.elapsedRealtime()
 
@@ -226,14 +229,31 @@ object VaultOkHttpDownloadEngine {
                     shouldContinue = shouldContinue,
                     onAborted = { firstCall.cancel() },
                 )
-                finalizeDownload(tempFile, finalFile, copied, expectedLength = totalSize, startMs, threads = 1, shouldContinue)
+                finalizeDownload(
+                    targetDir = targetDir,
+                    tempFile = tempFile,
+                    desiredName = fileName,
+                    expectedContentType = expectedContentType,
+                    respContentType = respContentType,
+                    respContentDisposition = respContentDisposition,
+                    copied = copied,
+                    expectedLength = totalSize,
+                    startMs = startMs,
+                    threads = 1,
+                    shouldContinue = shouldContinue,
+                )
             } finally {
                 activeCalls.remove(firstCall)
                 runCatching { firstResp.close() }
                 if (!shouldContinue()) tempFile.delete()
             }
-            return if (ok) {
-                DownloadResult(handled = true, totalBytes = finalFile.length())
+            return if (ok != null) {
+                DownloadResult(
+                    handled = true,
+                    totalBytes = ok.length(),
+                    resolvedFileName = ok.name,
+                    resolvedMimeType = PrivateVaultStorage.guessMimeType(ok),
+                )
             } else {
                 tempFile.delete()
                 DownloadResult(handled = !shouldContinue(), totalBytes = 0L)
@@ -320,9 +340,26 @@ object VaultOkHttpDownloadEngine {
             executor.shutdownNow()
 
             if (!failedFlag.get() && shouldContinue() && copiedAtomic.get() == totalSize) {
-                val ok = finalizeDownload(tempFile, finalFile, totalSize, totalSize, startMs, segmentCount, shouldContinue)
-                if (ok) {
-                    return DownloadResult(handled = true, totalBytes = totalSize)
+                val ok = finalizeDownload(
+                    targetDir = targetDir,
+                    tempFile = tempFile,
+                    desiredName = fileName,
+                    expectedContentType = expectedContentType,
+                    respContentType = respContentType,
+                    respContentDisposition = respContentDisposition,
+                    copied = totalSize,
+                    expectedLength = totalSize,
+                    startMs = startMs,
+                    threads = segmentCount,
+                    shouldContinue = shouldContinue,
+                )
+                if (ok != null) {
+                    return DownloadResult(
+                        handled = true,
+                        totalBytes = totalSize,
+                        resolvedFileName = ok.name,
+                        resolvedMimeType = PrivateVaultStorage.guessMimeType(ok),
+                    )
                 }
             }
 
@@ -347,8 +384,26 @@ object VaultOkHttpDownloadEngine {
                         shouldContinue = shouldContinue,
                         onAborted = { retryCall.cancel() },
                     )
-                    if (finalizeDownload(tempFile, finalFile, retryCopied, expectedLength = totalSize, startMs, 1, shouldContinue)) {
-                        return DownloadResult(handled = true, totalBytes = retryCopied)
+                    val ok = finalizeDownload(
+                        targetDir = targetDir,
+                        tempFile = tempFile,
+                        desiredName = fileName,
+                        expectedContentType = expectedContentType,
+                        respContentType = retryResp.header("Content-Type") ?: respContentType,
+                        respContentDisposition = retryResp.header("Content-Disposition") ?: respContentDisposition,
+                        copied = retryCopied,
+                        expectedLength = totalSize,
+                        startMs = startMs,
+                        threads = 1,
+                        shouldContinue = shouldContinue,
+                    )
+                    if (ok != null) {
+                        return DownloadResult(
+                            handled = true,
+                            totalBytes = retryCopied,
+                            resolvedFileName = ok.name,
+                            resolvedMimeType = PrivateVaultStorage.guessMimeType(ok),
+                        )
                     }
                 }
             }
@@ -531,23 +586,35 @@ object VaultOkHttpDownloadEngine {
 
     @Suppress("LongParameterList")
     private fun finalizeDownload(
+        targetDir: File,
         tempFile: File,
-        finalFile: File,
+        desiredName: String,
+        expectedContentType: String?,
+        respContentType: String?,
+        respContentDisposition: String?,
         copied: Long,
         expectedLength: Long,
         startMs: Long,
         threads: Int,
         shouldContinue: () -> Boolean,
-    ): Boolean {
-        if (!shouldContinue() || copied <= 0L) return false
-        if (expectedLength > 0L && copied < expectedLength) return false
+    ): File? {
+        if (!shouldContinue() || copied <= 0L) return null
+        if (expectedLength > 0L && copied < expectedLength) return null
+        val finalFile = PrivateVaultStorage.resolveVaultTargetFile(
+            targetDir = targetDir,
+            desiredName = desiredName,
+            contentFile = tempFile,
+            expectedContentType = expectedContentType,
+            responseContentType = respContentType,
+            contentDisposition = respContentDisposition,
+        )
         if (!tempFile.renameTo(finalFile)) {
             tempFile.copyTo(finalFile, overwrite = true)
             tempFile.delete()
         }
         val elapsed = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
         val kbps = (copied * 1000L) / (elapsed * 1024L)
-        Log.i(TAG, "Completed ${copied / 1024} KB in ${elapsed}ms (${threads}x OkHttp, $kbps KB/s)")
-        return true
+        Log.i(TAG, "Completed ${copied / 1024} KB in ${elapsed}ms (${threads}x OkHttp, $kbps KB/s) -> ${finalFile.name}")
+        return finalFile
     }
 }

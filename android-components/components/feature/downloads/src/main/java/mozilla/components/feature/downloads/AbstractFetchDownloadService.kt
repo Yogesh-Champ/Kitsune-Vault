@@ -761,10 +761,34 @@ abstract class AbstractFetchDownloadService : Service() {
              * In cases when we don't get the file size provided initially, we have to use
              * downloadState.currentBytesCopied as a fallback.
              */
-            val fileSizeNotFound = download.state.contentLength == null || download.state.contentLength == 0L
-            if (fileSizeNotFound) {
-                val newState = download.state.copy(contentLength = download.currentBytesCopied)
-                updateDownloadState(newState)
+            var updatedState = download.state
+            if (updatedState.contentLength == null || updatedState.contentLength == 0L) {
+                updatedState = updatedState.copy(contentLength = download.currentBytesCopied)
+            }
+            if (PrivateVaultStorage.isVaultDirectory(context, updatedState.directoryPath)) {
+                val currentName = updatedState.fileName
+                if (!currentName.isNullOrBlank() && !PrivateVaultStorage.hasRecognizedExtension(currentName)) {
+                    val vaultDir = PrivateVaultStorage.getVaultDir(context)
+                    val savedFile = File(updatedState.directoryPath, currentName)
+                    if (savedFile.exists() && savedFile.isFile) {
+                        val resolvedFile = PrivateVaultStorage.resolveVaultTargetFile(
+                            targetDir = savedFile.parentFile ?: vaultDir,
+                            desiredName = currentName,
+                            contentFile = savedFile,
+                            expectedContentType = updatedState.contentType,
+                        )
+                        if (resolvedFile.absolutePath != savedFile.absolutePath && savedFile.renameTo(resolvedFile)) {
+                            updatedState = updatedState.copy(
+                                fileName = resolvedFile.name,
+                                contentType = PrivateVaultStorage.guessMimeType(resolvedFile),
+                            )
+                        }
+                    }
+                }
+            }
+            if (updatedState != download.state) {
+                download.state = updatedState
+                updateDownloadState(updatedState)
             }
             logger.debug("verifyDownload for ${download.state.id} ${download.status}")
         }
@@ -1092,6 +1116,8 @@ abstract class AbstractFetchDownloadService : Service() {
         if (getDownloadJobStatus(currentDownloadJobState) == DOWNLOADING && result.totalBytes > 0L) {
             currentDownloadJobState.currentBytesCopied = result.totalBytes
             currentDownloadJobState.state = currentDownloadJobState.state.copy(
+                fileName = result.resolvedFileName ?: currentDownloadJobState.state.fileName,
+                contentType = result.resolvedMimeType ?: currentDownloadJobState.state.contentType,
                 contentLength = result.totalBytes,
                 currentBytesCopied = result.totalBytes,
                 response = null,

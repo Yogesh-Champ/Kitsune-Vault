@@ -40,7 +40,7 @@
   <!-- Content description for close button while in multiselect mode in tab tray -->
   <string name="tab_tray_close_multiselect_content_description">Kóp tańlaw rejiminen shıǵıw</string>
   <!-- About content. %1$s is the name of the app (for example "Kitsune Vault"). -->
-  <string name="about_content" tools:ignore="BrandUsage">%1$s @forkmaintainers tárepinen islep shıǵılǵan.</string>
+  <string name="about_content" tools:ignore="BrandUsage">%1$s @Yogesh-Champ tárepinen islep shıǵılǵan.</string>
   <!--
     Open in App "contextual feature recommendation" (CFR)
 

@@ -38,7 +38,7 @@
   <!-- Content description for close button while in multiselect mode in tab tray -->
   <string name="tab_tray_close_multiselect_content_description">Koʻp tanlov rejimidan chiqish</string>
   <!-- About content. %1$s is the name of the app (for example "Kitsune Vault"). -->
-  <string name="about_content" tools:ignore="BrandUsage">%1$s brauzerini @forkmaintainers ishlab chiqqan.</string>
+  <string name="about_content" tools:ignore="BrandUsage">%1$s brauzerini @Yogesh-Champ ishlab chiqqan.</string>
   <!--
     Open in App "contextual feature recommendation" (CFR)
 

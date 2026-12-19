@@ -37,7 +37,7 @@
 - **Add / Import Files & Export on Demand:** Import photos, videos, or files directly into any folder via **+ Add Files** (with optional **Remove Original** prompt), or explicitly **Save to Gallery / Export** back to `Pictures/KitsuneVault`, `Movies/KitsuneVault`, or public `Downloads`.
 
 ### 3. Built-in In-App Gallery, Video Player & Crop Editor
-- **In-App Photo & Video Gallery (`VaultMediaViewer`):** Tap any photo or video inside Private Vault to open it directly inside the app with left/right swipe across Vault media, EXIF-aware pinch/double-tap zoom (`1x–5x`) + pan, and an embedded `VideoView` with play/pause, `±10s` skip, and interactive seek bar (`MM:SS / MM:SS`).
+- **In-App Photo & Video Gallery (`VaultMediaViewer` + Media3 ExoPlayer):** Tap any photo or video inside Private Vault (or in Browser Downloads) to open it inside the app with left/right swipe, EXIF/ImageDecoder-aware pinch/double-tap zoom (`1x–5x`) + pan, and an embedded **AndroidX Media3 ExoPlayer (`1.11.1`)** player supporting MKV/WebM/fMP4/MOV with play/pause, `±10s`, seek bar, `1x/1.5x/2x` speed, mute toggle, and VLC/external fallback.
 - **In-App Crop & Rotate (`VaultImageCropScreen`):** Drag corners, edges (`Free` mode), or inside the selection box with **`Free`**, **`1:1`**, **`4:3`**, **`3:4`**, **`16:9`**, and **`9:16`** aspect presets plus **`Rotate 90°`**, then **`Save Copy`** privately inside the current Vault folder or **`Replace Original`**.
 
 ### 4. Fast Parallel Large-File Downloads
@@ -61,8 +61,16 @@
 
 ## Installation
 
-1. Download `Kitsune-Vault-arm64-v8a-release.apk` from the **[Releases](https://github.com/Yogesh-Champ/Kitsune-Vault/releases)** page.
-2. Open the APK on your Android device (Android 8.0+ / `arm64-v8a`) and allow installation from unknown sources when prompted.
+Download the matching APK for your device from the **[Releases](https://github.com/Yogesh-Champ/Kitsune-Vault/releases)** page (Android 8.0+ / API 26+):
+
+| APK Variant | Best For |
+|---|---|
+| `Kitsune-Vault-arm64-v8a-release.apk` | Most modern 64-bit Android phones (recommended, smaller download) |
+| `Kitsune-Vault-armeabi-v7a-release.apk` | Older 32-bit ARM processors / legacy Android phones |
+| `Kitsune-Vault-x86_64-release.apk` | Android x86_64 tablets, Chromebooks, and emulators |
+| `Kitsune-Vault-universal-release.apk` | All-in-one installer if you are unsure which CPU your device uses |
+
+Open the downloaded APK on your device and allow installation from unknown sources when prompted.
 
 ---
 
@@ -102,6 +110,7 @@ The output APK will be generated under `gradle/build/app/outputs/apk/forkRelease
 | `app/.../tabstray/ui/tabpage/HiddenTabsPage.kt` | Locked Hidden Space 3rd tab page and history clear controls inside the Tabs Tray |
 | `android-components/.../DefaultDownloadFileWriter.kt` | `512 KB` buffered stream writing directly to private Vault storage |
 | `android-components/.../FilePicker.kt` | Adds **Choose from Private Vault** to `<input type="file">` prompts |
+| `app/src/main/assets/extensions/kitsune-media-fit/` | Built-in WebExtension restoring full video player sizing & controls on standalone media & cramped chat/web video previews |
 | `app/.../vault/OmniVaultActivity.kt` | Jetpack Compose Vault Space, nested folders & move picker, auto-hide header/search, in-app photo/video Gallery (`VaultMediaViewer`), and Crop & Rotate editor (`VaultImageCropScreen`) |
 | `app/.../components/DevicePrivacyShield.kt` | Anti-fingerprinting, phone/GPU/timezone/sensor masking, and WebRTC local IP leak protection |
 | `app/.../settings/TrackingProtectionFragment.kt` | **Hide phone model & fingerprint** live toggle in Enhanced Tracking Protection |

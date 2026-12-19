@@ -33,6 +33,7 @@ import org.mozilla.fenix.settings.about.AboutItemType.LICENSING_INFO
 import org.mozilla.fenix.settings.about.AboutItemType.PRIVACY_NOTICE
 import org.mozilla.fenix.settings.about.AboutItemType.RIGHTS
 import org.mozilla.fenix.settings.about.AboutItemType.SUPPORT
+import org.mozilla.fenix.settings.about.AboutItemType.GITHUB_SOURCE
 import org.mozilla.fenix.settings.about.AboutItemType.WHATS_NEW
 import org.mozilla.fenix.utils.Settings
 import org.mozilla.fenix.whatsnew.WhatsNew
@@ -183,7 +184,7 @@ class AboutFragment(private val toastHandler: ToastHandler = DefaultToastHandler
                 ""
             }
 
-        val content = getString(R.string.about_content, appName)
+        val content = "$appName is built by @Yogesh-Champ.\nBased on Iceraven Browser & Mozilla GeckoView."
         val buildDate = BuildConfig.BUILD_DATE
 
         binding.aboutText.text = aboutText
@@ -206,9 +207,16 @@ class AboutFragment(private val toastHandler: ToastHandler = DefaultToastHandler
             AboutPageItem(
                 AboutItem.ExternalLink(
                     SUPPORT,
-                    SupportUtils.getSumoURLForTopic(context, SupportUtils.SumoTopic.HELP),
+                    SupportUtils.TELEGRAM_SUPPORT_URL,
                 ),
-                getString(R.string.about_support),
+                "Support (Telegram)",
+            ),
+            AboutPageItem(
+                AboutItem.ExternalLink(
+                    GITHUB_SOURCE,
+                    SupportUtils.KITSUNE_SOURCE_URL,
+                ),
+                "Source code on GitHub",
             ),
             AboutPageItem(
                 AboutItem.Crashes,
@@ -261,6 +269,7 @@ class AboutFragment(private val toastHandler: ToastHandler = DefaultToastHandler
                         Events.whatsNewTapped.record(Events.WhatsNewTappedExtra(source = "ABOUT"))
                     }
                     SUPPORT,
+                    GITHUB_SOURCE,
                     PRIVACY_NOTICE,
                     LICENSING_INFO,
                     RIGHTS -> {} // no telemetry needed

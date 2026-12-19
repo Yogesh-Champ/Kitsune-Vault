@@ -82,6 +82,7 @@ import mozilla.components.feature.tabgroups.storage.repository.DefaultTabGroupRe
 import mozilla.components.feature.top.sites.DefaultTopSitesStorage
 import mozilla.components.feature.top.sites.PinnedSiteStorage
 import mozilla.components.feature.webcompat.WebCompatFeature
+import mozilla.components.support.base.log.logger.Logger
 import mozilla.components.feature.webnotifications.WebNotificationFeature
 import mozilla.components.lib.ai.controls.AIFeatureBlockStorage
 import mozilla.components.lib.ai.controls.dataStore
@@ -262,10 +263,10 @@ class Core(
         }
 
         if (context.components.settings.maskDeviceIdentity) {
-            defaultSettings.fingerprintingProtection = true
-            defaultSettings.fingerprintingProtectionPrivateBrowsing = true
+            defaultSettings.fingerprintingProtection = false
+            defaultSettings.fingerprintingProtectionPrivateBrowsing = false
             defaultSettings.baselineFingerprintingProtection = true
-            defaultSettings.fdlibmMathEnabled = true
+            defaultSettings.fdlibmMathEnabled = false
             defaultSettings.globalPrivacyControlEnabled = true
         }
 
@@ -276,6 +277,16 @@ class Core(
             )
             .also {
                 WebCompatFeature.install(it)
+                it.installBuiltInWebExtension(
+                    id = "kitsune-media-fit@kitsunevault.local",
+                    url = "resource://android/assets/extensions/kitsune-media-fit/",
+                    onSuccess = { ext ->
+                        Logger("Core").info("Installed kitsune-media-fit extension: ${ext.id}")
+                    },
+                    onError = { throwable ->
+                        Logger("Core").error("Failed to install kitsune-media-fit extension", throwable)
+                    },
+                )
                 DevicePrivacyShield.applyAsync(it, context.components.settings.maskDeviceIdentity)
             }
     }

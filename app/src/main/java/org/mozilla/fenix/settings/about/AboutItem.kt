@@ -15,6 +15,7 @@ sealed class AboutItem {
 enum class AboutItemType {
     WHATS_NEW,
     SUPPORT,
+    GITHUB_SOURCE,
     PRIVACY_NOTICE,
     RIGHTS,
     LICENSING_INFO,
