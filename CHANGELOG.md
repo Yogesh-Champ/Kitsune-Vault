@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.0.3 — Clean Settings Page Cleanup
+- **Decluttered Settings (`preferences.xml`, `SettingsFragment.kt`):**
+  - Removed the duplicate **`Kitsune Vault Labs`** entry under **Advanced** (was upstream `pref_key_firefox_labs`).
+  - Removed the oversized **`Sign in`** promo card wedged between **Private Vault** and **General**.
+  - Hidden unused clutter: **`Autofill`**, **`Translations`**, **`Page summaries`**, **`AI controls`**, **`Link sharing`**, **`Remote debugging via USB`**, and **`Gecko logs`** (debug toggles still appear if secret debug menu is unlocked).
+
 ## v2.0.2 — Clean Refresh, News Hub (Anime/Manga/Upcoming/Custom RSS), Tor & Firefox VPN Removed
 - **Upgraded News Hub (`AnimeNewsRepository`, `StoriesScreen`, `StoriesFragment`):**
   - Removed the inline horizontal **Anime News** bar from Normal Home and moved everything into the dedicated **News** screen (top-left newspaper icon, synced with the toggle in **Settings → Home** and **Kitsune Vault Labs**).

@@ -120,13 +120,7 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
     internal val accountObserver =
         object : AccountObserver {
             private fun updateAccountUi(profile: Profile? = null) {
-                val context = context ?: return
-                lifecycleScope.launch {
-                    accountUiView.updateAccountUIState(
-                        context = context,
-                        profile = profile ?: context.components.backgroundServices.accountManager.accountProfile(),
-                    )
-                }
+                hideClutteredPreferences(context?.components?.settings)
             }
 
             override fun onAuthenticated(account: OAuthAccount, authType: AuthType) = updateAccountUi()
@@ -213,15 +207,9 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
             }
         }
 
-        findPreference<Preference>(getPreferenceKey(R.string.pref_key_translation))?.isVisible =
-            FxNimbus.features.translations.value().globalSettingsEnabled &&
-                components.core.store.state.translationEngine.isEngineSupported == true
-
-        findPreference<Preference>(getPreferenceKey(R.string.pref_key_page_summaries))?.isVisible =
-            components.settings.shakeToSummarizeFeatureFlagEnabled
-
-        findPreference<Preference>(getPreferenceKey(R.string.pref_key_ai_controls))?.isVisible =
-            requireComponents.settings.aiControlsFeatureFlagEnabled
+        findPreference<Preference>(getPreferenceKey(R.string.pref_key_translation))?.isVisible = false
+        findPreference<Preference>(getPreferenceKey(R.string.pref_key_page_summaries))?.isVisible = false
+        findPreference<Preference>(getPreferenceKey(R.string.pref_key_ai_controls))?.isVisible = false
 
         if (requireComponents.settings.accountSettingsNewUi) {
             findPreference<PreferenceCategory>(getPreferenceKey(R.string.pref_key_account_category))
@@ -361,12 +349,7 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
 
         setupPreferences(settings)
 
-        if (shouldUpdateAccountUIState) {
-            accountUiView.updateAccountUIState(
-                requireContext(),
-                requireComponents.backgroundServices.accountManager.accountProfile(),
-            )
-        }
+        hideClutteredPreferences(settings)
     }
 
     @Suppress("LongMethod", "CyclomaticComplexMethod")
@@ -651,7 +634,7 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
             }
         }
 
-        preferenceRemoteDebugging?.isVisible = true
+        preferenceRemoteDebugging?.isVisible = settings.showSecretDebugMenuThisSession
         preferenceRemoteDebugging?.setOnPreferenceChangeListener<Boolean> { preference, newValue ->
             settings.preferences.edit { putBoolean(preference.key, newValue) }
             requireComponents.core.engine.settings.remoteDebuggingEnabled = newValue
@@ -702,6 +685,26 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
         setupDnsOverHttpsPreference(settings)
         setupEmailMaskPreference(settings, requireComponents)
         setupAutofillPreferences(settings)
+        hideClutteredPreferences(settings)
+    }
+
+    private fun hideClutteredPreferences(settings: Settings?) {
+        val showDebug = settings?.showSecretDebugMenuThisSession == true
+        listOf(
+            R.string.pref_key_sign_in,
+            R.string.pref_key_account_category,
+            R.string.pref_key_sign_in_promo,
+            R.string.pref_key_credit_cards,
+            R.string.pref_key_translation,
+            R.string.pref_key_page_summaries,
+            R.string.pref_key_ai_controls,
+            R.string.pref_key_link_sharing,
+            R.string.pref_key_firefox_labs,
+        ).forEach { keyRes ->
+            findPreference<Preference>(getPreferenceKey(keyRes))?.isVisible = false
+        }
+        findPreference<Preference>(getPreferenceKey(R.string.pref_key_remote_debugging))?.isVisible = showDebug
+        findPreference<Preference>(getPreferenceKey(R.string.pref_key_enable_gecko_logs))?.isVisible = showDebug
     }
 
     private fun setupAutofillPreferences(settings: Settings) {
