@@ -4,7 +4,11 @@
 
 package org.mozilla.fenix.home.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -115,9 +119,22 @@ private fun StoriesButton(
     color: Color,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, contentDescription = null) {
+    val hasCustomWp = LocalHasCustomWallpaper.current
+    val bgModifier = if (hasCustomWp) {
+        Modifier
+            .shadow(elevation = 8.dp, shape = CircleShape)
+            .background(color = Color(0xA612111E), shape = CircleShape)
+            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)), shape = CircleShape)
+    } else {
+        Modifier
+    }
+    IconButton(
+        onClick = onClick,
+        contentDescription = null,
+        modifier = bgModifier,
+    ) {
         Icon(
-            tint = color,
+            tint = if (hasCustomWp) Color.White else color,
             painter = painterResource(iconsR.drawable.mozac_ic_reading_list_24),
             contentDescription = stringResource(R.string.homepage_all_stories),
         )
@@ -130,10 +147,22 @@ private fun PrivateBrowsingButton(
     browsingMode: BrowsingMode,
     browsingModeChanged: (BrowsingMode) -> Unit,
 ) {
+    val hasCustomWp = LocalHasCustomWallpaper.current
+    val useGlass = hasCustomWp && !browsingMode.isPrivate
     IconToggleButton(
         modifier =
-            Modifier.background(
-                    color = colorResource(getAttr(iconsR.attr.mozac_ic_private_mode_circle_fill_background_color)),
+            Modifier
+                .thenConditional(
+                    Modifier
+                        .shadow(elevation = 8.dp, shape = CircleShape)
+                        .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)), shape = CircleShape),
+                ) { useGlass }
+                .background(
+                    color = if (useGlass) {
+                        Color(0xA612111E)
+                    } else {
+                        colorResource(getAttr(iconsR.attr.mozac_ic_private_mode_circle_fill_background_color))
+                    },
                     shape = CircleShape,
                 )
                 .semantics {
@@ -147,7 +176,7 @@ private fun PrivateBrowsingButton(
         },
     ) {
         Icon(
-            tint = color,
+            tint = if (useGlass) Color.White else color,
             painter = painterResource(iconsR.drawable.mozac_ic_private_mode_24),
             contentDescription = stringResource(R.string.content_description_private_browsing),
         )

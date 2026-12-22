@@ -72,8 +72,9 @@ fun WallpaperBackground(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.28f),
-                                Color.Black.copy(alpha = 0.52f),
+                                Color.Black.copy(alpha = 0.40f),
+                                Color.Black.copy(alpha = 0.22f),
+                                Color.Black.copy(alpha = 0.56f),
                             ),
                         ),
                     ),

@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.0.4 — Home Wallpaper Shadows & Modern Card-Grouped Settings
+- **Home Screen Custom Wallpaper Contrast (`WallpaperBackground`, `Homepage`, `HomepageHeader`, `WordmarkAndLogo`, `TopSites`, `AddShortcutItem`):**
+  - Strengthened vertical gradient scrim over custom gallery wallpapers.
+  - Added frosted dark circular badges + `8dp` shadows behind the top-left **News** and top-right **Private** icons when a custom wallpaper is active.
+  - Added crisp drop shadow + subtle circular glow behind the **Kitsune Vault** logo & wordmark.
+  - Bumped shortcut circle elevation (`6dp → 12dp` + subtle border) and added white text with dark drop shadow on all shortcut labels.
+- **Modern Card-Grouped Settings (`preferences.xml`, `preference_category_kitsune.xml`, `SettingsFragment.kt`):**
+  - Added crisp vector icons on every visible Settings row (accent-tinted on the top **Kitsune Vault** section).
+  - Grouped each Settings category inside rounded Material 3 cards (`18dp` corners, subtle border, hairline inner dividers) adapting cleanly to Light & Dark theme.
+
 ## v2.0.3 — Clean Settings Page Cleanup
 - **Decluttered Settings (`preferences.xml`, `SettingsFragment.kt`):**
   - Removed the duplicate **`Kitsune Vault Labs`** entry under **Advanced** (was upstream `pref_key_firefox_labs`).

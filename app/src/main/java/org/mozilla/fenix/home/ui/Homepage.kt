@@ -21,6 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
@@ -138,6 +140,9 @@ import org.mozilla.fenix.wallpapers.WallpaperTheme
 
 private const val POPULAR_SITES_TO_SHOW = 8
 
+/** True when a user-selected custom wallpaper is active on the Normal homepage. */
+internal val LocalHasCustomWallpaper = compositionLocalOf { false }
+
 /**
  * Top level composable for the homepage.
  *
@@ -161,7 +166,19 @@ internal fun Homepage(
     val scrollState = rememberScrollState()
     val browsingModeChanged = interactor::onPrivateModeButtonClicked
     var shortcutsDialogState by remember { mutableStateOf<DialogState>(DialogState.Closed) }
+    val rootContext = LocalContext.current
+    val normalWallpaperVer by HiddenSpaceStorage.normalWallpaperVersionFlow.collectAsState()
+    val hasCustomNormalWp by produceState(initialValue = false, state.browsingMode, normalWallpaperVer) {
+        value = if (state is HomepageState.Normal) {
+            withContext(Dispatchers.IO) {
+                HiddenSpaceStorage.hasCustomWallpaper(rootContext, isHidden = false)
+            }
+        } else {
+            false
+        }
+    }
 
+    CompositionLocalProvider(LocalHasCustomWallpaper provides hasCustomNormalWp) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         Column(
             modifier =
@@ -233,12 +250,6 @@ internal fun Homepage(
                             val context = LocalContext.current
                             val hpScope = rememberCoroutineScope()
                             var showNormalWallpaperDialog by remember { mutableStateOf(false) }
-                            val normalWallpaperVer by HiddenSpaceStorage.normalWallpaperVersionFlow.collectAsState()
-                            val hasCustomNormalWp by produceState(initialValue = false, normalWallpaperVer) {
-                                value = withContext(Dispatchers.IO) {
-                                    HiddenSpaceStorage.hasCustomWallpaper(context, isHidden = false)
-                                }
-                            }
                             val pickNormalWallpaper = rememberLauncherForActivityResult(
                                 ActivityResultContracts.GetContent(),
                             ) { uri: Uri? ->
@@ -564,6 +575,7 @@ internal fun Homepage(
                 }
             }
         }
+    }
     }
 }
 

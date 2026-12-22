@@ -8,15 +8,17 @@
 
     <androidx.preference.PreferenceCategory
         android:title="Kitsune Vault"
-        android:layout="@layout/preference_category_no_icon_style">
+        android:layout="@layout/preference_category_kitsune">
         <androidx.preference.Preference
             android:key="pref_key_kitsune_vault_labs"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_sparkle_24"
+            app:iconSpaceReserved="true"
             android:title="Kitsune Vault Labs"
             android:summary="Vault Lock, Privacy, News Sources, Hidden Space &amp; Storage" />
         <androidx.preference.Preference
             android:key="pref_key_kitsune_open_vault"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_lock_24"
+            app:iconSpaceReserved="true"
             android:title="Private Vault"
             android:summary="Open isolated downloads, folders &amp; media player" />
     </androidx.preference.PreferenceCategory>
@@ -33,7 +35,7 @@
         android:key="@string/pref_key_account_category"
         android:title="@string/preferences_category_account"
         app:isPreferenceVisible="false"
-        android:layout="@layout/preference_category_no_icon_style">
+        android:layout="@layout/preference_category_kitsune">
 
         <org.mozilla.fenix.settings.account.SignInPromoPreference
             android:key="@string/pref_key_sign_in_promo"
@@ -58,30 +60,35 @@
 
     <androidx.preference.PreferenceCategory
         android:title="@string/preferences_category_general"
-        android:layout="@layout/preference_category_no_icon_style">
+        android:layout="@layout/preference_category_kitsune">
         <androidx.preference.Preference
-            app:iconSpaceReserved="false"
+            app:iconSpaceReserved="true"
             android:key="@string/pref_key_search_settings"
+            android:icon="@drawable/mozac_ic_search_24"
             android:title="@string/preferences_search" />
 
         <androidx.preference.Preference
-            app:iconSpaceReserved="false"
+            app:iconSpaceReserved="true"
             android:key="@string/pref_key_tabs"
+            android:icon="@drawable/mozac_ic_tab_tray_24"
             android:title="@string/preferences_tabs" />
 
         <androidx.preference.Preference
-            app:iconSpaceReserved="false"
+            app:iconSpaceReserved="true"
             android:key="@string/pref_key_home"
+            android:icon="@drawable/mozac_ic_home_24"
             android:title="@string/preferences_home_2" />
 
         <androidx.preference.Preference
             android:key="@string/pref_key_customize"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_themes_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_customize" />
 
         <androidx.preference.Preference
             android:key="@string/pref_key_passwords"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_login_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_passwords_logins_and_passwords_2" />
 
         <androidx.preference.Preference
@@ -98,12 +105,14 @@
 
         <androidx.preference.Preference
             android:key="@string/pref_key_accessibility"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_accessibility_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_accessibility" />
 
         <androidx.preference.Preference
             android:key="@string/pref_key_language"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_globe_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_language" />
 
         <androidx.preference.Preference
@@ -132,18 +141,20 @@
 
         <org.mozilla.fenix.settings.DefaultBrowserPreference
             android:key="@string/pref_key_make_default_browser"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_checkmark_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_set_as_default_browser" />
     </androidx.preference.PreferenceCategory>
 
     <androidx.preference.PreferenceCategory
         android:title="@string/preferences_category_privacy_security"
         android:key="@string/pref_key_privacy_security_category"
-        android:layout="@layout/preference_category_no_icon_style">
+        android:layout="@layout/preference_category_kitsune">
 
         <androidx.preference.Preference
             android:key="@string/pref_key_private_browsing"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_private_mode_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_private_browsing_options" />
 
         <org.mozilla.fenix.settings.IPProtectionPreference
@@ -154,7 +165,8 @@
 
         <androidx.preference.Preference
             android:key="@string/pref_key_https_only_settings"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_shield_checkmark_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_https_only_title" />
 
         <androidx.preference.Preference
@@ -165,37 +177,43 @@
 
         <androidx.preference.Preference
             android:key="@string/pref_key_tracking_protection_settings"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_shield_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preference_enhanced_tracking_protection" />
 
         <androidx.preference.Preference
             android:key="@string/pref_key_site_permissions"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_permissions_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_site_settings" />
 
         <androidx.preference.Preference
             android:key="@string/pref_key_delete_browsing_data"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_delete_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_delete_browsing_data" />
 
         <androidx.preference.Preference
             android:key="@string/pref_key_delete_browsing_data_on_quit_preference"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_history_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_delete_browsing_data_on_quit" />
 
         <androidx.preference.Preference
             android:key="@string/pref_key_notifications"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_notification_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_notifications" />
     </androidx.preference.PreferenceCategory>
 
     <PreferenceCategory
         android:title="@string/preferences_category_advanced"
         android:key="@string/pref_key_advanced"
-        android:layout="@layout/preference_category_no_icon_style">
+        android:layout="@layout/preference_category_kitsune">
         <androidx.preference.Preference
             android:key="@string/pref_key_addons"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_extension_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_extensions" />
 
         <androidx.preference.Preference
@@ -217,12 +235,14 @@
 
         <androidx.preference.Preference
             android:key="@string/pref_key_open_links_in_apps"
+            android:icon="@drawable/mozac_ic_external_link_24"
             android:title="@string/preferences_open_links_in_apps"
-            app:iconSpaceReserved="false" />
+            app:iconSpaceReserved="true" />
 
         <androidx.preference.Preference
             android:key="@string/pref_key_downloads"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_download_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_downloads_2" />
 
         <androidx.preference.Preference
@@ -260,10 +280,11 @@
     <androidx.preference.PreferenceCategory
         android:title="@string/preferences_category_about"
         app:iconSpaceReserved="false"
-        android:layout="@layout/preference_category_no_icon_style">
+        android:layout="@layout/preference_category_kitsune">
         <androidx.preference.Preference
             android:key="@string/pref_key_about"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_information_24"
+            app:iconSpaceReserved="true"
             android:title="@string/preferences_about" />
 
         <androidx.preference.Preference

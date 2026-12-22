@@ -7,6 +7,11 @@ package org.mozilla.fenix.settings
 import android.Manifest.permission.ACCESS_LOCAL_NETWORK
 import android.content.DialogInterface
 import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.content.res.Configuration
+import androidx.core.graphics.drawable.DrawableCompat
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -230,6 +235,12 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
                     updateProfilerUI(isActive)
                 }
             }
+        }
+
+        listView?.apply {
+            clipToPadding = false
+            setPadding(0, 8, 0, 64)
+            addItemDecoration(SettingsGroupCardDecoration(requireContext()))
         }
 
         snackbarBinding.set(
@@ -705,6 +716,90 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
         }
         findPreference<Preference>(getPreferenceKey(R.string.pref_key_remote_debugging))?.isVisible = showDebug
         findPreference<Preference>(getPreferenceKey(R.string.pref_key_enable_gecko_logs))?.isVisible = showDebug
+        tintSettingsIcons()
+    }
+
+    private fun tintSettingsIcons() {
+        val ctx = context ?: return
+        val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val accentColor = if (isDark) 0xFFC4B5FD.toInt() else 0xFF6D28D9.toInt()
+        val normalTint = if (isDark) 0xFFC8C5D4.toInt() else 0xFF534E61.toInt()
+        val accentKeys = setOf("pref_key_kitsune_vault_labs", "pref_key_kitsune_open_vault")
+        val screen = preferenceScreen ?: return
+        for (i in 0 until screen.preferenceCount) {
+            val topPref = screen.getPreference(i)
+            if (topPref is PreferenceCategory) {
+                for (j in 0 until topPref.preferenceCount) {
+                    val child = topPref.getPreference(j)
+                    val icon = child.icon ?: continue
+                    val wrapped = DrawableCompat.wrap(icon.mutate())
+                    DrawableCompat.setTint(wrapped, if (child.key in accentKeys) accentColor else normalTint)
+                    child.icon = wrapped
+                }
+            } else {
+                val icon = topPref.icon ?: continue
+                val wrapped = DrawableCompat.wrap(icon.mutate())
+                DrawableCompat.setTint(wrapped, normalTint)
+                topPref.icon = wrapped
+            }
+        }
+    }
+
+    private class SettingsGroupCardDecoration(context: android.content.Context) : RecyclerView.ItemDecoration() {
+        private val density = context.resources.displayMetrics.density
+        private val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        private val horizInset = 12f * density
+        private val radius = 18f * density
+        private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isDark) 0xFF211E2D.toInt() else 0xFFF3EFFA.toInt()
+        }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * density
+            color = if (isDark) 0x26FFFFFF else 0x1A5B4B8A
+        }
+        private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeWidth = 0.8f * density
+            color = if (isDark) 0x1FFFFFFF else 0x14000000
+        }
+        private val rect = RectF()
+
+        override fun onDraw(c: Canvas, parent: RecyclerView, state: RecyclerView.State) {
+            val childCount = parent.childCount
+            if (childCount == 0) return
+
+            var groupTop = Float.NaN
+            var groupBottom = Float.NaN
+            val itemYs = mutableListOf<Float>()
+
+            fun flushGroup() {
+                if (!groupTop.isNaN() && !groupBottom.isNaN() && groupBottom > groupTop) {
+                    rect.set(horizInset, groupTop, parent.width - horizInset, groupBottom)
+                    c.drawRoundRect(rect, radius, radius, cardPaint)
+                    c.drawRoundRect(rect, radius, radius, borderPaint)
+                    for (k in 0 until itemYs.size - 1) {
+                        val y = itemYs[k]
+                        c.drawLine(horizInset + 56f * density, y, parent.width - horizInset - 16f * density, y, dividerPaint)
+                    }
+                }
+                groupTop = Float.NaN
+                groupBottom = Float.NaN
+                itemYs.clear()
+            }
+
+            for (i in 0 until childCount) {
+                val child = parent.getChildAt(i)
+                val isCategoryHeader = child is android.widget.TextView && child.id == android.R.id.title
+                if (isCategoryHeader) {
+                    flushGroup()
+                } else if (child.height > 0) {
+                    if (groupTop.isNaN()) groupTop = child.top.toFloat()
+                    groupBottom = child.bottom.toFloat()
+                    itemYs.add(child.bottom.toFloat())
+                }
+            }
+            flushGroup()
+        }
     }
 
     private fun setupAutofillPreferences(settings: Settings) {

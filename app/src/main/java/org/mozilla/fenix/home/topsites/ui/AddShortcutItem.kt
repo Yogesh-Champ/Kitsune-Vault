@@ -41,6 +41,11 @@ import org.mozilla.fenix.R
 import org.mozilla.fenix.home.topsites.TopSiteColors
 import org.mozilla.fenix.home.topsites.TopSiteItemLayout
 import org.mozilla.fenix.home.topsites.TopSitesTestTag
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import org.mozilla.fenix.home.ui.LocalHasCustomWallpaper
 import org.mozilla.fenix.theme.FirefoxTheme
 
 @Composable
@@ -72,8 +77,11 @@ internal fun AddShortcutItem(
             Card(
                 modifier = Modifier.size(itemLayout.faviconCardSize),
                 shape = CircleShape,
+                border = if (LocalHasCustomWallpaper.current) BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)) else null,
                 colors = CardDefaults.cardColors(containerColor = topSiteColors.faviconCardBackgroundColor),
-                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                elevation = CardDefaults.cardElevation(
+                    defaultElevation = if (LocalHasCustomWallpaper.current) 12.dp else 6.dp,
+                ),
             ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -100,11 +108,22 @@ internal fun AddShortcutItem(
                             }
                             .testTag(TopSitesTestTag.ADD_SHORTCUT_TITLE),
                     text = stringResource(R.string.homepage_shortcuts_add_shortcut),
-                    color = topSiteColors.titleTextColor,
+                    color = if (LocalHasCustomWallpaper.current) Color.White else topSiteColors.titleTextColor,
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 1,
                     textAlign = TextAlign.Center,
-                    style = FirefoxTheme.typography.caption.copy(fontWeight = FontWeight.W700),
+                    style = FirefoxTheme.typography.caption.copy(
+                        fontWeight = FontWeight.W700,
+                        shadow = if (LocalHasCustomWallpaper.current) {
+                            Shadow(
+                                color = Color.Black.copy(alpha = 0.92f),
+                                offset = Offset(0f, 2f),
+                                blurRadius = 8f,
+                            )
+                        } else {
+                            null
+                        },
+                    ),
                 )
             }
         }
