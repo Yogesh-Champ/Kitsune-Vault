@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.0.1 — Anime News Feed Replacing Upstream Stories
+- **Replaced Firefox Stories / News with Anime News (`AnimeNewsRepository`, `HomeSettingsFragment`, `home_preferences.xml`, `Homepage.kt`):**
+  - Replaced the upstream Pocket Stories toggle in **Settings → Home** with **Anime News** (public **MyAnimeList** RSS feed with **Anime News Network** fallback, 15-minute in-memory cache, sampled `LruCache` thumbnails, auto-paused when Tor Mode is ON).
+  - Rendered sleek horizontal frosted **Anime News** cards (`Refresh`, cover image, 2-line headline, relative time) directly on the clean Normal Homepage.
+  - Hidden unused **Privacy Report**, **Weather**, and **Sports (Wrexham)** toggles from Home Settings.
+
 ## v2.0.0 — Lighter Build, Kitsune Vault Labs, Tor Mode, Vault Lock/PIN & Streaming Move
 - **Kitsune Vault Labs (`Settings → Kitsune Vault Labs`):**
   - Centralized all Kitsune Vault custom features into one clean Jetpack Compose screen (`KitsuneVaultLabsFragment`).

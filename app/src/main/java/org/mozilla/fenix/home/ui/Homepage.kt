@@ -67,6 +67,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mozilla.components.support.utils.HiddenSpaceStorage
+import org.mozilla.fenix.home.AnimeNewsItem
+import org.mozilla.fenix.home.AnimeNewsRepository
+import org.mozilla.fenix.components.TorProxyController
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import android.graphics.Bitmap
 import androidx.core.net.toUri
 import mozilla.components.compose.base.modifier.thenConditional
 import mozilla.components.compose.base.theme.Theme
@@ -508,6 +519,16 @@ internal fun Homepage(
                             }
 
                             // Clean Home: Collections promos hidden.
+                            AnimeNewsSection(
+                                useDarkGlass = useDarkGlassPills,
+                                horizontalMargin = horizontalMargin,
+                                onOpenArticle = { url ->
+                                    context.components.useCases.fenixBrowserUseCases.loadUrlOrSearch(
+                                        searchTermOrURL = url,
+                                        newTab = false,
+                                    )
+                                },
+                            )
 
                             Spacer(Modifier.height(bottomPadding.dp))
 
@@ -1026,3 +1047,226 @@ internal val horizontalMargin: Dp
 
 private val verticalMargin: Dp
     @Composable @ReadOnlyComposable get() = dimensionResource(R.dimen.home_item_vertical_margin)
+
+
+@Composable
+private fun AnimeNewsSection(
+    useDarkGlass: Boolean,
+    horizontalMargin: Dp,
+    onOpenArticle: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val enabled by AnimeNewsRepository.enabledFlow.collectAsState()
+    if (!enabled) return
+
+    var items by remember { mutableStateOf<List<AnimeNewsItem>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(false) }
+    var torPaused by remember { mutableStateOf(TorProxyController.isEnabled(context)) }
+
+    fun refresh(force: Boolean) {
+        scope.launch {
+            torPaused = TorProxyController.isEnabled(context)
+            if (torPaused) {
+                items = emptyList()
+                return@launch
+            }
+            isLoading = true
+            items = AnimeNewsRepository.loadNews(context, forceRefresh = force)
+            isLoading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refresh(force = false)
+    }
+
+    val titleColor = if (useDarkGlass) Color.White else MaterialTheme.colorScheme.onSurface
+    val subtleColor = if (useDarkGlass) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val cardBg = if (useDarkGlass) Color(0xBA141320) else MaterialTheme.colorScheme.surfaceContainerLow
+    val borderCol = if (useDarkGlass) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.outlineVariant
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 14.dp, bottom = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalMargin),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Anime News",
+                color = titleColor,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            TextButton(
+                onClick = { refresh(force = true) },
+                enabled = !isLoading,
+            ) {
+                Text(
+                    text = if (isLoading) "Loading..." else "Refresh",
+                    color = if (useDarkGlass) Color(0xFFC4B5FD) else MaterialTheme.colorScheme.primary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        when {
+            torPaused -> {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = cardBg,
+                    contentColor = titleColor,
+                    border = BorderStroke(1.dp, borderCol),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalMargin, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "Anime News paused while Tor Mode is ON.",
+                        color = subtleColor,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
+            }
+            isLoading && items.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(92.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = if (useDarkGlass) Color(0xFFC4B5FD) else MaterialTheme.colorScheme.primary,
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
+            items.isEmpty() -> {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = cardBg,
+                    contentColor = titleColor,
+                    border = BorderStroke(1.dp, borderCol),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalMargin, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = "Could not load anime news right now. Tap Refresh to try again.",
+                        color = subtleColor,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
+            }
+            else -> {
+                LazyRow(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = horizontalMargin),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(items, key = { it.link }) { article ->
+                        AnimeNewsCard(
+                            item = article,
+                            cardBg = cardBg,
+                            borderColor = borderCol,
+                            titleColor = titleColor,
+                            subtleColor = subtleColor,
+                            onClick = { onOpenArticle(article.link) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimeNewsCard(
+    item: AnimeNewsItem,
+    cardBg: Color,
+    borderColor: Color,
+    titleColor: Color,
+    subtleColor: Color,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val thumb by produceState<Bitmap?>(initialValue = null, item.thumbnailUrl) {
+        value = AnimeNewsRepository.loadThumbnail(context, item.thumbnailUrl)
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = cardBg,
+        contentColor = titleColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.width(248.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = thumb
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Surface(
+                        color = Color(0xFF2B2840),
+                        contentColor = Color(0xFFC4B5FD),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "AN",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = Color(0xFFC4B5FD),
+                            )
+                        }
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = item.title,
+                    color = titleColor,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = item.relativeTime(),
+                    color = subtleColor,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}

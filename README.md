@@ -118,6 +118,7 @@ The output APK will be generated under `gradle/build/app/outputs/apk/forkRelease
 | `app/src/main/assets/extensions/kitsune-media-fit/` | Built-in WebExtension restoring full video player sizing & controls on standalone media & cramped chat/web video previews |
 | `app/.../settings/KitsuneVaultLabsFragment.kt` | Centralized Labs screen for Tor Mode, Vault Lock/PIN, Privacy Shield & storage cleanup |
 | `app/.../components/TorProxyController.kt` | Lightweight Orbot/Tor SOCKS5 (`127.0.0.1:9050`) proxy controller with remote DNS & WebRTC leak blocking |
+| `app/.../home/AnimeNewsRepository.kt` | Lightweight MyAnimeList/ANN RSS reader (15-min cache, Tor-aware) powering the Home **Anime News** cards |
 | `app/.../vault/VaultLockManager.kt` | Salted SHA-256 PIN & Android Biometric lock manager for Private Vault |
 | `app/.../vault/OmniVaultActivity.kt` | Jetpack Compose Vault Space, nested folders & move picker, auto-hide header/search, in-app photo/video Gallery (`VaultMediaViewer`), and Crop & Rotate editor (`VaultImageCropScreen`) |
 | `app/.../components/DevicePrivacyShield.kt` | Anti-fingerprinting, phone/GPU/timezone/sensor masking, and WebRTC local IP leak protection |

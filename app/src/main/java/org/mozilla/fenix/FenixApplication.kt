@@ -88,6 +88,7 @@ import mozilla.components.support.remotesettings.GlobalRemoteSettingsDependencyP
 import mozilla.components.support.rusthttp.RustHttpConfig
 import mozilla.components.support.utils.Browsers
 import mozilla.components.support.utils.HiddenSpaceStorage
+import org.mozilla.fenix.home.AnimeNewsRepository
 import mozilla.components.support.utils.PrivateVaultStorage
 import mozilla.components.support.utils.RunWhenReadyQueue
 import mozilla.components.support.utils.logElapsedTime
@@ -205,6 +206,7 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
         super.onCreate()
         PrivateVaultStorage.init(applicationContext)
         HiddenSpaceStorage.init(applicationContext)
+        AnimeNewsRepository.init(applicationContext)
         initializeFenixProcess()
     }
 

@@ -69,7 +69,8 @@
 
     <androidx.preference.SwitchPreferenceCompat
         android:key="@string/pref_key_pocket_homescreen_recommendations"
-        android:title="@string/customize_toggle_pocket_3" />
+        android:title="Anime News"
+        android:summary="Latest anime news from MyAnimeList on Home" />
 
     <androidx.preference.PreferenceCategory
         android:layout="@layout/preference_cat_style"

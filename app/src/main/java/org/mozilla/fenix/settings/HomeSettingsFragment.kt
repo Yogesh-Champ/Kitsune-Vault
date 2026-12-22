@@ -24,6 +24,7 @@ import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
 import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.ext.navigateWithBreadcrumb
 import org.mozilla.fenix.ext.showToolbar
+import org.mozilla.fenix.home.AnimeNewsRepository
 import org.mozilla.fenix.home.pocket.ContentRecommendationsFeatureHelper
 import org.mozilla.fenix.utils.Settings
 import org.mozilla.fenix.utils.view.addToRadioGroup
@@ -104,6 +105,7 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
         }
 
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_privacy_report).apply {
+            isVisible = false
             if (fenixSettings.longfoxEnabled) title = resources.getString(R.string.help_catch_trackers)
             isChecked = fenixSettings.showPrivacyReportFeature
             onPreferenceChangeListener =
@@ -124,9 +126,16 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
         }
 
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_pocket_homescreen_recommendations).apply {
-            isVisible = contentRecommendationsHelper.isContentRecommendationsFeatureEnabled(requireContext())
-            isChecked = fenixSettings.showPocketRecommendationsFeature
-            onPreferenceChangeListener = createMetricPreferenceChangeListener("pocket")
+            isVisible = true
+            title = "Anime News"
+            summary = "Show latest anime news from MyAnimeList on Home"
+            isChecked = AnimeNewsRepository.isEnabled(requireContext())
+            onPreferenceChangeListener = Preference.OnPreferenceChangeListener { _, newValue ->
+                val enabled = newValue as? Boolean ?: return@OnPreferenceChangeListener false
+                fenixSettings.showPocketRecommendationsFeature = false
+                AnimeNewsRepository.setEnabled(requireContext(), enabled)
+                true
+            }
         }
 
         // requirePreference<CheckBoxPreference>(R.string.pref_key_pocket_sponsored_stories).apply {
@@ -246,7 +255,7 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
 
     private fun setupWeatherPreference() {
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_show_homepage_weather_widget).apply {
-            isVisible = fenixSettings.enableHomepageWeatherWidget
+            isVisible = false
             isChecked = fenixSettings.showHomepageWeatherWidget
             onPreferenceChangeListener = createMetricPreferenceChangeListener("weather")
         }
@@ -254,7 +263,7 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
 
     private fun setupWrexhamWidgetPreference() {
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_show_homepage_wrexham_widget).apply {
-            isVisible = fenixSettings.enableHomepageWrexhamWidget
+            isVisible = false
             isChecked = fenixSettings.showHomepageWrexhamWidget
             val metricListener = createMetricPreferenceChangeListener("wrexham_widget")
             onPreferenceChangeListener = Preference.OnPreferenceChangeListener { preference, newValue ->
