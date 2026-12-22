@@ -70,7 +70,7 @@
     <androidx.preference.SwitchPreferenceCompat
         android:key="@string/pref_key_pocket_homescreen_recommendations"
         android:title="Anime News"
-        android:summary="Latest anime news from MyAnimeList on Home" />
+        android:summary="Anime, Manga, Upcoming dates &amp; custom RSS feeds in News" />
 
     <androidx.preference.PreferenceCategory
         android:layout="@layout/preference_cat_style"

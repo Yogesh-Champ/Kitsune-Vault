@@ -114,7 +114,10 @@ class VpnMenuItemProvider(
         NavGraphDirections.actionGlobalIpProtectionFragment(entrypoint = FenixFxAEntryPoint.IPProtectionMainMenu)
 
     /** IP protection is only offered to the users that are eligible for it. */
-    private fun IPProtectionState.ipProtectionMenuItem() =
+    private fun IPProtectionState.ipProtectionMenuItem(): MenuItem? = null
+
+    @Suppress("unused")
+    private fun IPProtectionState.unusedIpProtectionMenuItem() =
         when (isEligible) {
             true ->
                 when (target) {

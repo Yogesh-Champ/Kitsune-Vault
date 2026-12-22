@@ -381,6 +381,16 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
                     SettingsFragmentDirections.actionSettingsFragmentToKitsuneVaultLabsFragment()
                 }
 
+                "pref_key_kitsune_open_vault" -> {
+                    requireContext().startActivity(
+                        android.content.Intent(
+                            requireContext(),
+                            org.mozilla.fenix.vault.OmniVaultActivity::class.java,
+                        ),
+                    )
+                    null
+                }
+
                 /* Top level account preferences.
                 Note: Only ONE of these preferences is visible at a time. */
                 resources.getString(R.string.pref_key_sign_in) -> {
@@ -927,7 +937,7 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
     @VisibleForTesting
     internal fun setupIPProtectionPreferences(ipProtectionStore: IPProtectionStore) {
         findPreference<IPProtectionPreference>(getPreferenceKey(R.string.pref_key_ip_protection_settings))?.apply {
-            isVisible = ipProtectionStore.state.isEligible
+            isVisible = false
             showBetaBadge = FxNimbus.features.ipProtection.value().showBetaBadge
         }
     }

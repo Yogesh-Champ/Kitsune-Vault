@@ -13,7 +13,12 @@
             android:key="pref_key_kitsune_vault_labs"
             app:iconSpaceReserved="false"
             android:title="Kitsune Vault Labs"
-            android:summary="Tor Mode, Vault Lock / PIN, Privacy Shield &amp; Storage" />
+            android:summary="Vault Lock, Privacy, News Sources, Hidden Space &amp; Storage" />
+        <androidx.preference.Preference
+            android:key="pref_key_kitsune_open_vault"
+            app:iconSpaceReserved="false"
+            android:title="Private Vault"
+            android:summary="Open isolated downloads, folders &amp; media player" />
     </androidx.preference.PreferenceCategory>
 
     <androidx.preference.Preference

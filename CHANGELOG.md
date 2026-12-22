@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.0.2 — Clean Refresh, News Hub (Anime/Manga/Upcoming/Custom RSS), Tor & Firefox VPN Removed
+- **Upgraded News Hub (`AnimeNewsRepository`, `StoriesScreen`, `StoriesFragment`):**
+  - Removed the inline horizontal **Anime News** bar from Normal Home and moved everything into the dedicated **News** screen (top-left newspaper icon, synced with the toggle in **Settings → Home** and **Kitsune Vault Labs**).
+  - Added **4 tabs**:
+    - **Anime**: MyAnimeList RSS news with 16:9 covers (ANN fallback).
+    - **Manga**: Anime News Network Manga / Comics / Novels feed with category badges.
+    - **Upcoming**: AniList GraphQL upcoming anime release dates (SFW only, 17 genre chips, cover posters, format tags, tap to open).
+    - **Custom**: User-added **RSS 2.0 / Atom** news sources with **`+ Add Source`**, 1-tap presets (`ANN All News`, `MyAnimeList`), source filter chips, and **Manage / Remove** dialog.
+- **Removed Tor & Firefox VPN:**
+  - Removed `TorProxyController`, `tor-android`, and `gpmaven` completely (cleaner, lighter APK with no dead proxy toggle).
+  - Hidden Firefox **IP Protection / VPN** everywhere (**Settings**, **3-dot Menu**, and **Shield / Trust Panel**) so it no longer prompts for a Firefox account.
+- **Clean Refresh & Easy Settings Access:**
+  - Removed the duplicate **`+ Add Shortcut`** pill on Normal Home (keeping the circular **`+ Add shortcut`** icon plus frosted **`Wallpaper`**, **`Vault`**, & **`Updates`** pills — **`Updates`** opens GitHub Releases directly inside the browser).
+  - Updated **Kitsune Vault Labs** (top of Settings) with **Vault Lock (PIN / Fingerprint)**, **Privacy & Browsing** (device shield + auto-hide toolbar), **News Hub** (toggle + `+ Add Source` / `Manage`), **Hidden Space** (`Clear Hidden Space History`), and **Storage & Shortcuts** (`Open Vault`, `Clear Cache`, `Reset Home Wallpaper`).
+  - Added a direct **1-tap `Private Vault`** row right underneath **Kitsune Vault Labs** in Settings.
+  - Moved custom disk/preference reads in `Homepage`, `StoriesScreen`, and `KitsuneVaultLabsFragment` onto `Dispatchers.IO` (`StrictMode` clean).
+
 ## v2.0.1 — Anime News Feed Replacing Upstream Stories
 - **Replaced Firefox Stories / News with Anime News (`AnimeNewsRepository`, `HomeSettingsFragment`, `home_preferences.xml`, `Homepage.kt`):**
   - Replaced the upstream Pocket Stories toggle in **Settings → Home** with **Anime News** (public **MyAnimeList** RSS feed with **Anime News Network** fallback, 15-minute in-memory cache, sampled `LruCache` thumbnails, auto-paused when Tor Mode is ON).

@@ -5,6 +5,9 @@
 package org.mozilla.fenix.home.store
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import org.mozilla.fenix.home.AnimeNewsRepository
 import org.mozilla.fenix.browser.browsingmode.BrowsingMode
 import org.mozilla.fenix.browser.browsingmode.BrowsingModeManager
 import org.mozilla.fenix.components.appstate.AppState
@@ -222,11 +225,14 @@ internal sealed class HomepageState {
     }
 }
 
-private fun buildHeaderState(settings: Settings) =
-    HeaderState(
-        showStoriesButton = settings.showPocketRecommendationsFeature,
+@Composable
+private fun buildHeaderState(settings: Settings): HeaderState {
+    val showAnimeNews by AnimeNewsRepository.enabledFlow.collectAsState()
+    return HeaderState(
+        showStoriesButton = showAnimeNews,
         showButtons = !settings.isHomepageMiddleSearchEnabled,
     )
+}
 
 @Composable
 private fun buildMiddleSearchState(appState: AppState, settings: Settings) =

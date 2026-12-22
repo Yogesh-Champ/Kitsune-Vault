@@ -128,7 +128,7 @@ class HomeSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragm
         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_pocket_homescreen_recommendations).apply {
             isVisible = true
             title = "Anime News"
-            summary = "Show latest anime news from MyAnimeList on Home"
+            summary = "Anime, Manga, Upcoming dates & custom RSS feeds in News"
             isChecked = AnimeNewsRepository.isEnabled(requireContext())
             onPreferenceChangeListener = Preference.OnPreferenceChangeListener { _, newValue ->
                 val enabled = newValue as? Boolean ?: return@OnPreferenceChangeListener false

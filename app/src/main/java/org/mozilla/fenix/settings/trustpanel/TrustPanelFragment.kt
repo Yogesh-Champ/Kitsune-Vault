@@ -287,7 +287,7 @@ class TrustPanelFragment : BottomSheetDialogFragment() {
                 }
                     .collectAsState(initial = listOf())
                 val isGlobalTrackingProtectionEnabled = settings.shouldUseTrackingProtection
-                val showIpProtection = components.ipProtection.store.state.isEligible
+                val showIpProtection = false
                 val ipProtectionMenuState by remember {
                     store.stateFlow.map { state -> state.ipProtectionMenuState }
                 }

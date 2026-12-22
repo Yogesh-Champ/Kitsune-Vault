@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +44,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -56,20 +56,23 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import mozilla.components.support.utils.HiddenSpaceStorage
 import mozilla.components.support.utils.PrivateVaultStorage
 import org.mozilla.fenix.components.DevicePrivacyShield
-import org.mozilla.fenix.components.TorProxyController
 import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
 import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.ext.showToolbar
+import org.mozilla.fenix.home.AnimeNewsRepository
+import org.mozilla.fenix.home.pocket.ui.AddNewsSourceDialog
+import org.mozilla.fenix.home.pocket.ui.ManageNewsSourcesDialog
 import org.mozilla.fenix.theme.FirefoxTheme
 import org.mozilla.fenix.vault.OmniVaultActivity
 import org.mozilla.fenix.vault.VaultLockManager
 
 /**
- * Central control screen for all custom Kitsune Vault features:
- * Tor Mode (Orbot SOCKS5), Vault Lock (PIN/Biometric), Privacy Shield, Toolbar Auto-Hide,
- * and quick storage stats.
+ * Central, clean settings hub for all custom Kitsune Vault features:
+ * Vault Lock (PIN/Biometric), Privacy Shield, Toolbar Auto-Hide, News Hub + Custom RSS Sources,
+ * Hidden Space controls, and Storage shortcuts.
  */
 class KitsuneVaultLabsFragment : Fragment(), SystemInsetsPaddedFragment {
 
@@ -100,43 +103,59 @@ private fun KitsuneVaultLabsScreen() {
     val scope = rememberCoroutineScope()
     val settings = context.components.settings
     val engine = context.components.core.engine
+    val customSources by AnimeNewsRepository.customSourcesFlow.collectAsState()
 
-    var torEnabled by remember { mutableStateOf(TorProxyController.isEnabled(context)) }
-    var torReachable by remember { mutableStateOf(false) }
-    var orbotInstalled by remember { mutableStateOf(TorProxyController.isOrbotInstalled(context)) }
+    var vaultLockEnabled by remember { mutableStateOf(false) }
+    var hasPin by remember { mutableStateOf(false) }
+    var biometricEnabled by remember { mutableStateOf(false) }
+    var canBiometric by remember { mutableStateOf(false) }
 
-    var vaultLockEnabled by remember { mutableStateOf(VaultLockManager.isLockEnabled(context)) }
-    var hasPin by remember { mutableStateOf(VaultLockManager.hasPin(context)) }
-    var biometricEnabled by remember { mutableStateOf(VaultLockManager.isBiometricEnabled(context)) }
-    val canBiometric = remember { VaultLockManager.canUseBiometric(context) }
-
-    var maskDevice by remember { mutableStateOf(settings.maskDeviceIdentity) }
-    var dynamicToolbar by remember { mutableStateOf(settings.isDynamicToolbarEnabled) }
+    var maskDevice by remember { mutableStateOf(false) }
+    var dynamicToolbar by remember { mutableStateOf(true) }
+    var animeNewsEnabled by remember { mutableStateOf(true) }
+    var hasCustomWallpaper by remember { mutableStateOf(false) }
 
     var vaultBytes by remember { mutableLongStateOf(0L) }
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
     var showPinDialog by remember { mutableStateOf(false) }
+    var showClearHiddenDialog by remember { mutableStateOf(false) }
+    var showAddSourceDialog by remember { mutableStateOf(false) }
+    var showManageSourcesDialog by remember { mutableStateOf(false) }
 
-    fun refreshStorageAndTor() {
+    fun refreshSnapshot() {
         scope.launch {
-            val (vBytes, cBytes, reachable, installed) = withContext(Dispatchers.IO) {
-                val vault = dirSize(PrivateVaultStorage.getVaultDir(context))
-                val cache = dirSize(context.cacheDir)
-                val torOk = TorProxyController.isLocalTorReachable()
-                val orb = TorProxyController.isOrbotInstalled(context)
-                LabsSnapshot(vault, cache, torOk, orb)
+            val snap = withContext(Dispatchers.IO) {
+                AnimeNewsRepository.getCustomSources(context)
+                LabsSnapshot(
+                    vaultLockEnabled = VaultLockManager.isLockEnabled(context),
+                    hasPin = VaultLockManager.hasPin(context),
+                    biometricEnabled = VaultLockManager.isBiometricEnabled(context),
+                    canBiometric = VaultLockManager.canUseBiometric(context),
+                    maskDevice = settings.maskDeviceIdentity,
+                    dynamicToolbar = settings.isDynamicToolbarEnabled,
+                    animeNewsEnabled = AnimeNewsRepository.isEnabled(context),
+                    hasCustomWallpaper = HiddenSpaceStorage.hasCustomWallpaper(context, isHidden = false),
+                    vaultBytes = dirSize(PrivateVaultStorage.getVaultDir(context)),
+                    cacheBytes = dirSize(context.cacheDir),
+                )
             }
-            vaultBytes = vBytes
-            cacheBytes = cBytes
-            torReachable = reachable
-            orbotInstalled = installed
+            vaultLockEnabled = snap.vaultLockEnabled
+            hasPin = snap.hasPin
+            biometricEnabled = snap.biometricEnabled
+            canBiometric = snap.canBiometric
+            maskDevice = snap.maskDevice
+            dynamicToolbar = snap.dynamicToolbar
+            animeNewsEnabled = snap.animeNewsEnabled
+            hasCustomWallpaper = snap.hasCustomWallpaper
+            vaultBytes = snap.vaultBytes
+            cacheBytes = snap.cacheBytes
         }
     }
 
     LaunchedEffect(Unit) {
-        refreshStorageAndTor()
+        refreshSnapshot()
     }
 
     Surface(
@@ -164,71 +183,7 @@ private fun KitsuneVaultLabsScreen() {
                 }
             }
 
-            // 1. Tor Mode Card
-            LabsCard(title = "Tor Mode (Orbot SOCKS5)") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Route traffic via Tor",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "Uses local Orbot proxy (127.0.0.1:9050) with remote DNS and WebRTC blocked. Keeps APK lightweight (0 MB added).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = torEnabled,
-                        onCheckedChange = { enabled ->
-                            torEnabled = enabled
-                            TorProxyController.setEnabled(context, engine, enabled)
-                            refreshStorageAndTor()
-                            statusBanner = if (enabled) {
-                                if (torReachable) "Tor Mode ON — connected to 127.0.0.1:9050"
-                                else "Tor Mode ON — start Orbot so pages can connect"
-                            } else {
-                                "Tor Mode OFF — direct connection restored"
-                            }
-                        },
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                val statusLabel = when {
-                    !torEnabled -> "Status: Off"
-                    torReachable -> "Status: Tor proxy active (127.0.0.1:9050)"
-                    else -> "Status: Waiting for Orbot on port 9050"
-                }
-                val statusColor = when {
-                    !torEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
-                    torReachable -> Color(0xFF10B981)
-                    else -> Color(0xFFF59E0B)
-                }
-                Text(
-                    text = statusLabel,
-                    color = statusColor,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { TorProxyController.openOrInstallOrbot(context) }) {
-                        Text(if (orbotInstalled) "Open Orbot" else "Get Orbot")
-                    }
-                    TextButton(onClick = { refreshStorageAndTor() }) {
-                        Text("Check Status")
-                    }
-                }
-            }
-
-            // 2. Private Vault Lock Card
+            // 1. Private Vault Lock
             LabsCard(title = "Private Vault Lock") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -242,7 +197,7 @@ private fun KitsuneVaultLabsScreen() {
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "Require PIN (or Fingerprint) to open Private Vault. Auto-locks when you leave the Vault.",
+                            text = "Require PIN (or Fingerprint) to open Private Vault. Auto-locks when you leave.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -254,9 +209,14 @@ private fun KitsuneVaultLabsScreen() {
                             if (enable && !hasPin) {
                                 showPinDialog = true
                             } else {
-                                VaultLockManager.setLockEnabled(context, enable)
-                                vaultLockEnabled = VaultLockManager.isLockEnabled(context)
-                                statusBanner = if (vaultLockEnabled) "Vault Lock enabled" else "Vault Lock disabled"
+                                scope.launch(Dispatchers.IO) {
+                                    VaultLockManager.setLockEnabled(context, enable)
+                                    val nowEnabled = VaultLockManager.isLockEnabled(context)
+                                    withContext(Dispatchers.Main) {
+                                        vaultLockEnabled = nowEnabled
+                                        statusBanner = if (nowEnabled) "Vault Lock enabled" else "Vault Lock disabled"
+                                    }
+                                }
                             }
                         },
                     )
@@ -277,7 +237,9 @@ private fun KitsuneVaultLabsScreen() {
                             checked = biometricEnabled,
                             onCheckedChange = {
                                 biometricEnabled = it
-                                VaultLockManager.setBiometricEnabled(context, it)
+                                scope.launch(Dispatchers.IO) {
+                                    VaultLockManager.setBiometricEnabled(context, it)
+                                }
                             },
                         )
                     }
@@ -299,8 +261,8 @@ private fun KitsuneVaultLabsScreen() {
                 }
             }
 
-            // 3. Privacy & Feel Card
-            LabsCard(title = "Privacy & Experience") {
+            // 2. Privacy & Browsing
+            LabsCard(title = "Privacy & Browsing") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -323,7 +285,9 @@ private fun KitsuneVaultLabsScreen() {
                         checked = maskDevice,
                         onCheckedChange = { enabled ->
                             maskDevice = enabled
-                            settings.maskDeviceIdentity = enabled
+                            scope.launch(Dispatchers.IO) {
+                                settings.maskDeviceIdentity = enabled
+                            }
                             DevicePrivacyShield.apply(engine, enabled)
                             context.components.useCases.sessionUseCases.reload()
                         },
@@ -343,7 +307,7 @@ private fun KitsuneVaultLabsScreen() {
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            text = "Hides the URL bar while scrolling web pages for more screen space.",
+                            text = "Gives more screen space while reading and scrolling.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -353,14 +317,73 @@ private fun KitsuneVaultLabsScreen() {
                         checked = dynamicToolbar,
                         onCheckedChange = { enabled ->
                             dynamicToolbar = enabled
-                            settings.isDynamicToolbarEnabled = enabled
+                            scope.launch(Dispatchers.IO) {
+                                settings.isDynamicToolbarEnabled = enabled
+                            }
+                            statusBanner = "Address bar auto-hide ${if (enabled) "enabled" else "disabled"}"
                         },
                     )
                 }
             }
 
-            // 4. Storage Card
-            LabsCard(title = "Storage & Quick Actions") {
+            // 3. News Hub & Custom Sources
+            LabsCard(title = "News Hub") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Show News button on Home",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Anime, Manga, Upcoming dates & your custom RSS / Atom sources.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = animeNewsEnabled,
+                        onCheckedChange = { enabled ->
+                            animeNewsEnabled = enabled
+                            scope.launch(Dispatchers.IO) {
+                                settings.showPocketRecommendationsFeature = false
+                                AnimeNewsRepository.setEnabled(context, enabled)
+                            }
+                            statusBanner = "News button ${if (enabled) "shown" else "hidden"} on Home"
+                        },
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { showAddSourceDialog = true }) {
+                        Text("+ Add Source")
+                    }
+                    TextButton(onClick = { showManageSourcesDialog = true }) {
+                        Text("Manage (${customSources.size})")
+                    }
+                }
+            }
+
+            // 4. Hidden Space
+            LabsCard(title = "Hidden Space") {
+                Text(
+                    text = "Open the Tabs Menu and swipe to Hidden to use your separate hidden browser.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(onClick = { showClearHiddenDialog = true }) {
+                    Text("Clear Hidden Space History")
+                }
+            }
+
+            // 5. Storage & Quick Access
+            LabsCard(title = "Storage & Shortcuts") {
                 Text(
                     text = "Private Vault: ${PrivateVaultStorage.formatSize(vaultBytes)}",
                     style = MaterialTheme.typography.bodyMedium,
@@ -368,7 +391,7 @@ private fun KitsuneVaultLabsScreen() {
                 )
                 Text(
                     text = "Browser Cache: ${PrivateVaultStorage.formatSize(cacheBytes)}",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -385,22 +408,82 @@ private fun KitsuneVaultLabsScreen() {
                                     runCatching { child.deleteRecursively() }
                                 }
                             }
-                            refreshStorageAndTor()
+                            refreshSnapshot()
                             statusBanner = "Browser cache cleared"
                         }
                     }) {
                         Text("Clear Cache")
                     }
                 }
+                if (hasCustomWallpaper) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                HiddenSpaceStorage.clearCustomWallpaper(context, isHidden = false)
+                            }
+                            hasCustomWallpaper = false
+                            statusBanner = "Home custom wallpaper reset"
+                        }
+                    }) {
+                        Text("Reset Home Wallpaper", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
-
-            Text(
-                text = "Tip: Open the Tabs Menu and swipe to Hidden to access the locked Hidden Space browser.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
-            )
         }
+    }
+
+    if (showAddSourceDialog) {
+        AddNewsSourceDialog(
+            onDismiss = { showAddSourceDialog = false },
+            onAdded = { added ->
+                showAddSourceDialog = false
+                statusBanner = "Added news source: ${added.name}"
+            },
+        )
+    }
+
+    if (showManageSourcesDialog) {
+        ManageNewsSourcesDialog(
+            sources = customSources,
+            onDismiss = { showManageSourcesDialog = false },
+            onAddNew = {
+                showManageSourcesDialog = false
+                showAddSourceDialog = true
+            },
+            onRemove = { id ->
+                scope.launch {
+                    AnimeNewsRepository.removeCustomSource(context, id)
+                    statusBanner = "Removed news source"
+                }
+            },
+        )
+    }
+
+    if (showClearHiddenDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearHiddenDialog = false },
+            title = { Text("Clear Hidden Space History?") },
+            text = { Text("This clears only your Hidden Space history. Normal history and Private Vault files stay untouched.") },
+            confirmButton = {
+                Button(onClick = {
+                    showClearHiddenDialog = false
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            HiddenSpaceStorage.clearHistory(context)
+                        }
+                        statusBanner = "Hidden Space history cleared"
+                    }
+                }) {
+                    Text("Clear")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHiddenDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     if (showPinDialog) {
@@ -444,11 +527,15 @@ private fun KitsuneVaultLabsScreen() {
                         pinInput.length < 4 -> pinError = "Enter at least 4 digits"
                         pinInput != pinConfirm -> pinError = "PINs do not match"
                         else -> {
-                            VaultLockManager.setPinAndEnable(context, pinInput)
-                            hasPin = true
-                            vaultLockEnabled = true
-                            showPinDialog = false
-                            statusBanner = "Vault PIN saved & lock enabled"
+                            scope.launch(Dispatchers.IO) {
+                                VaultLockManager.setPinAndEnable(context, pinInput)
+                                withContext(Dispatchers.Main) {
+                                    hasPin = true
+                                    vaultLockEnabled = true
+                                    showPinDialog = false
+                                    statusBanner = "Vault PIN saved & lock enabled"
+                                }
+                            }
                         }
                     }
                 }) {
@@ -490,10 +577,16 @@ private fun LabsCard(
 }
 
 private data class LabsSnapshot(
+    val vaultLockEnabled: Boolean,
+    val hasPin: Boolean,
+    val biometricEnabled: Boolean,
+    val canBiometric: Boolean,
+    val maskDevice: Boolean,
+    val dynamicToolbar: Boolean,
+    val animeNewsEnabled: Boolean,
+    val hasCustomWallpaper: Boolean,
     val vaultBytes: Long,
     val cacheBytes: Long,
-    val torReachable: Boolean,
-    val orbotInstalled: Boolean,
 )
 
 private fun dirSize(dir: File): Long {
