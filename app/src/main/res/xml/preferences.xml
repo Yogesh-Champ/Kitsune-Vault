@@ -6,6 +6,16 @@
 <androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <androidx.preference.PreferenceCategory
+        android:title="Kitsune Vault"
+        android:layout="@layout/preference_category_no_icon_style">
+        <androidx.preference.Preference
+            android:key="pref_key_kitsune_vault_labs"
+            app:iconSpaceReserved="false"
+            android:title="Kitsune Vault Labs"
+            android:summary="Tor Mode, Vault Lock / PIN, Privacy Shield &amp; Storage" />
+    </androidx.preference.PreferenceCategory>
+
     <androidx.preference.Preference
         android:key="@string/pref_key_sign_in"
         android:layout="@layout/sign_in_preference"

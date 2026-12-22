@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.0.0 — Lighter Build, Kitsune Vault Labs, Tor Mode, Vault Lock/PIN & Streaming Move
+- **Kitsune Vault Labs (`Settings → Kitsune Vault Labs`):**
+  - Centralized all Kitsune Vault custom features into one clean Jetpack Compose screen (`KitsuneVaultLabsFragment`).
+  - **Tor Mode ON/OFF (`TorProxyController`):** Routes browser traffic & DNS through local Tor/Orbot SOCKS5 (`127.0.0.1:9050`, remote DNS enabled, WebRTC disabled while ON) with live port status and **Open / Get Orbot** shortcut — 0 MB extra binary bloat.
+  - **Private Vault Lock (`VaultLockManager`):** Optional salted SHA-256 PIN lock + Android **Biometric/Fingerprint** unlock, auto-lock on background, and **one-tap Lock icon** directly in Private Vault's top bar.
+  - **Privacy & Experience Toggles:** Centralized **Hide phone model & fingerprint** (`DevicePrivacyShield`) and **Auto-hide address bar on scroll** switches.
+  - **Storage Breakdown:** Live Private Vault + Browser Cache sizes with one-tap **Open Vault** and **Clear Cache**.
+- **Move to Device Storage (Big Files like 12 GB):**
+  - Added `PrivateVaultStorage.moveToGalleryOrDownloads()` with `StatFs` free-space pre-check, `1 MB` buffered streaming, live progress bar + **Cancel** button, size verification, and automatic deletion of the Vault copy once verified (with optional **Copy** choice).
+- **Lighter & Cleaner App (~18–19 MB Smaller APKs):**
+  - Added `localeFilters` (`en`, `en-rGB`, `en-rUS`) in `app/build.gradle`, cutting APK sizes from `132M → 114M` (`arm64-v8a`), `129M → 110M` (`armeabi-v7a`), `137M → 119M` (`x86_64`), and `298M → 280M` (`universal`).
+  - Cleaned up Normal Home (removed promo banners, sports widget, setup checklist, trackers card, and collections promos) and added a quick frosted **Vault** pill alongside **Add Shortcut** & **Wallpaper**.
+  - Simplified Private Vault layout (moved summary stats into the top bar subtitle, shortened item dropdown menus).
+  - Hid unused Firefox Settings clutter (sign-in/promo cards, credit cards, link sharing, remote debugging/logs unless secret debug menu unlocked).
+  - Throttled `kitsune-media-fit` `MutationObserver` (`300ms` debounce, `childList`-only, only runs when `<video>` nodes are inserted).
+
 ## v1.0.17 — Media3 ExoPlayer, Auto-Extensions, Web Video Controls, About Page & Multi-ABI APKs
 - **Auto-Assign Media Extensions on Downloads (`PrivateVaultStorage`, `VaultOkHttpDownloadEngine`, `AbstractFetchDownloadService`):**
   - Automatically resolves missing or generic (`.bin`, `.dat`, `.tmp`, `.download`, query-suffixed) filenames using `Content-Disposition`, server `Content-Type`, and file-header magic bytes (`MP4`, `MKV`, `WebM`, `MOV`, `JPEG`, `PNG`, `WebP`, `GIF`, `HEIC`, `AVIF`, `PDF`, etc.) before saving so downloaded videos/images save cleanly as `.mp4` / `.jpg` / etc. without manual renaming.

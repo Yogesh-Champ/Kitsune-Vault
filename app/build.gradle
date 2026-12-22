@@ -77,6 +77,9 @@ android {
 
         buildConfigField "String[]", "SUPPORTED_LOCALE_ARRAY", getSupportedLocales()
         buildConfigField "boolean", "IS_BENCHMARK_BUILD", "false"
+        androidResources {
+            localeFilters += ["en", "en-rGB", "en-rUS"]
+        }
     }
 
     def releaseTemplate = {

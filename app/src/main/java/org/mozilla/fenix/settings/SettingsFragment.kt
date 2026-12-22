@@ -377,6 +377,10 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
 
         val directions: NavDirections? =
             when (preference.key) {
+                "pref_key_kitsune_vault_labs" -> {
+                    SettingsFragmentDirections.actionSettingsFragmentToKitsuneVaultLabsFragment()
+                }
+
                 /* Top level account preferences.
                 Note: Only ONE of these preferences is visible at a time. */
                 resources.getString(R.string.pref_key_sign_in) -> {

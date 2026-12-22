@@ -36,7 +36,17 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.activity.ComponentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Job
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
@@ -435,13 +445,19 @@ private object VaultThumbCache {
 /**
  * Omni Browser-inspired Private Vault space and built-in Gallery for Kitsune Vault.
  */
-class OmniVaultActivity : ComponentActivity() {
+class OmniVaultActivity : FragmentActivity() {
 
     private var refreshSignal by mutableIntStateOf(0)
     private var pendingImportDir: File? = null
     private var pendingImportedSourceUris by mutableStateOf<List<Uri>>(emptyList())
     private var statusMessage by mutableStateOf<String?>(null)
     private var offerDeleteOriginal by mutableStateOf(false)
+    private var isVaultUnlocked by mutableStateOf(false)
+    private var suppressNextAutoLock = false
+    private var transferJob: Job? = null
+    private var transferCancelFlag = AtomicBoolean(false)
+    private var transferState by mutableStateOf<VaultTransferProgress?>(null)
+    private var pendingExportEntries by mutableStateOf<List<VaultEntry>?>(null)
 
     private val addDocumentsLauncher =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -473,10 +489,27 @@ class OmniVaultActivity : ComponentActivity() {
         val allowMultiple = intent?.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) == true
         val mimeFilter = intent?.getStringArrayExtra(PrivateVaultStorage.EXTRA_MIME_TYPES)
         val initialOpenPath = intent?.getStringExtra(EXTRA_OPEN_PATH)
+        isVaultUnlocked = !VaultLockManager.isLockEnabled(this) || VaultLockManager.isSessionUnlocked
 
         setContent {
             FirefoxTheme {
-                OmniVaultScreen(
+                if (VaultLockManager.isLockEnabled(this@OmniVaultActivity) && !isVaultUnlocked) {
+                    VaultLockGateScreen(
+                        canUseBiometric = VaultLockManager.isBiometricEnabled(this@OmniVaultActivity) &&
+                            VaultLockManager.canUseBiometric(this@OmniVaultActivity),
+                        onTryBiometric = { promptBiometricUnlock() },
+                        onVerifyPin = { pin ->
+                            val ok = VaultLockManager.verifyPin(this@OmniVaultActivity, pin)
+                            if (ok) isVaultUnlocked = true
+                            ok
+                        },
+                        onCancel = {
+                            setResult(Activity.RESULT_CANCELED)
+                            finish()
+                        },
+                    )
+                } else {
+                    OmniVaultScreen(
                     isPickerMode = isPickerMode,
                     allowMultiple = allowMultiple,
                     mimeFilter = mimeFilter,
@@ -495,10 +528,12 @@ class OmniVaultActivity : ComponentActivity() {
                     },
                     onImportAnyFiles = { targetDir ->
                         pendingImportDir = targetDir
+                        suppressNextAutoLock = true
                         addDocumentsLauncher.launch(arrayOf("*/*"))
                     },
                     onImportGalleryMedia = { targetDir ->
                         pendingImportDir = targetDir
+                        suppressNextAutoLock = true
                         addMediaLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
                         )
@@ -517,7 +552,200 @@ class OmniVaultActivity : ComponentActivity() {
                         VaultThumbCache.invalidate(it)
                         refreshSignal++
                     },
+                    onLockNow = {
+                        if (VaultLockManager.isLockEnabled(this@OmniVaultActivity)) {
+                            VaultLockManager.lockNow()
+                            isVaultUnlocked = false
+                        } else {
+                            statusMessage = "Set a PIN in Settings → Kitsune Vault Labs"
+                        }
+                    },
                 )
+                }
+
+                pendingExportEntries?.let { targets ->
+                    val totalSize = targets.sumOf { it.sizeBytes }
+                    val freeBytes = remember(targets) { PrivateVaultStorage.getDeviceFreeSpaceBytes() }
+                    AlertDialog(
+                        onDismissRequest = { pendingExportEntries = null },
+                        title = {
+                            Text(if (targets.size == 1) "Move to Device Storage?" else "Move ${targets.size} files to Device Storage?")
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Total size: ${PrivateVaultStorage.formatSize(totalSize)}" +
+                                        if (freeBytes > 0L) " • Free: ${PrivateVaultStorage.formatSize(freeBytes)}" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "Moving transfers directly to Gallery/Downloads and deletes the Vault copy once verified (no leftover duplicate).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                if (freeBytes in 1L until totalSize) {
+                                    Text(
+                                        text = "Warning: Free space may be too low during transfer.",
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                pendingExportEntries = null
+                                startDeviceTransfer(targets, keepCopy = false)
+                            }) {
+                                Text("Move (No Duplicate)")
+                            }
+                        },
+                        dismissButton = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = {
+                                    pendingExportEntries = null
+                                    startDeviceTransfer(targets, keepCopy = true)
+                                }) {
+                                    Text("Copy")
+                                }
+                                TextButton(onClick = { pendingExportEntries = null }) {
+                                    Text("Cancel")
+                                }
+                            }
+                        },
+                    )
+                }
+
+                transferState?.let { prog ->
+                    val pct = if (prog.totalBytes > 0L) {
+                        (prog.bytesCopied.toFloat() / prog.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text(if (prog.keepCopy) "Copying to Device..." else "Moving to Device...") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "${prog.fileIndex}/${prog.fileCount}: ${prog.currentFileName}",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                LinearProgressIndicator(
+                                    progress = { pct },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                    text = "${PrivateVaultStorage.formatSize(prog.bytesCopied)} / ${PrivateVaultStorage.formatSize(prog.totalBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                transferCancelFlag.set(true)
+                                transferJob?.cancel()
+                            }) {
+                                Text("Cancel", color = MaterialTheme.colorScheme.error)
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !suppressNextAutoLock && transferState == null) {
+            if (VaultLockManager.isLockEnabled(this)) {
+                VaultLockManager.lockNow()
+                isVaultUnlocked = false
+            }
+        }
+        suppressNextAutoLock = false
+    }
+
+    private fun promptBiometricUnlock() {
+        if (!VaultLockManager.canUseBiometric(this)) return
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    VaultLockManager.isSessionUnlocked = true
+                    isVaultUnlocked = true
+                }
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock Private Vault")
+            .setSubtitle("Use your fingerprint to view saved files")
+            .setNegativeButtonText("Use PIN")
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK,
+            )
+            .build()
+        prompt.authenticate(info)
+    }
+
+    private fun startDeviceTransfer(entries: List<VaultEntry>, keepCopy: Boolean) {
+        if (entries.isEmpty()) return
+        transferCancelFlag.set(false)
+        transferJob = lifecycleScope.launch {
+            var completed = 0
+            var failedMsg: String? = null
+            var hasGalleryMedia = false
+            entries.forEachIndexed { idx, entry ->
+                if (transferCancelFlag.get()) return@forEachIndexed
+                val fileSize = entry.sizeBytes.coerceAtLeast(0L)
+                transferState = VaultTransferProgress(
+                    currentFileName = entry.name,
+                    fileIndex = idx + 1,
+                    fileCount = entries.size,
+                    bytesCopied = 0L,
+                    totalBytes = fileSize,
+                    keepCopy = keepCopy,
+                )
+                val res = withContext(Dispatchers.IO) {
+                    var lastEmit = 0L
+                    PrivateVaultStorage.moveToGalleryOrDownloads(
+                        context = this@OmniVaultActivity,
+                        file = entry.file,
+                        keepCopy = keepCopy,
+                        onProgress = { copied, total ->
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastEmit >= 120L || copied == total) {
+                                lastEmit = now
+                                runOnUiThread {
+                                    transferState = transferState?.copy(bytesCopied = copied, totalBytes = total)
+                                }
+                            }
+                        },
+                        shouldCancel = { transferCancelFlag.get() },
+                    )
+                }
+                res.onSuccess {
+                    completed++
+                    if (entry.isImage || entry.isVideo) hasGalleryMedia = true
+                    if (!keepCopy) VaultThumbCache.invalidate(entry.file)
+                }.onFailure { err ->
+                    failedMsg = err.message ?: "Transfer failed"
+                }
+            }
+            transferState = null
+            refreshSignal++
+            statusMessage = when {
+                transferCancelFlag.get() -> "Transfer canceled (Vault originals kept)"
+                completed == 0 -> failedMsg ?: "Transfer failed"
+                keepCopy && hasGalleryMedia -> "Copied $completed item(s) to Gallery (KitsuneVault)"
+                !keepCopy && hasGalleryMedia -> "Moved $completed item(s) to Gallery — Vault copy removed"
+                keepCopy -> "Copied $completed file(s) to Downloads"
+                else -> "Moved $completed file(s) to Downloads — Vault copy removed"
             }
         }
     }
@@ -641,6 +869,7 @@ class OmniVaultActivity : ComponentActivity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         runCatching {
+            suppressNextAutoLock = true
             startActivity(Intent.createChooser(viewIntent, entry.name))
         }.onFailure {
             statusMessage = "No installed app can open ${entry.mimeType}"
@@ -654,23 +883,13 @@ class OmniVaultActivity : ComponentActivity() {
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        suppressNextAutoLock = true
         startActivity(Intent.createChooser(shareIntent, entry.name))
     }
 
     private fun exportEntriesToGallery(entries: List<VaultEntry>) {
-        var exported = 0
-        var hasGalleryMedia = false
-        entries.forEach { entry ->
-            PrivateVaultStorage.exportToGalleryOrDownloads(this, entry.file).onSuccess {
-                exported++
-                if (entry.isImage || entry.isVideo) hasGalleryMedia = true
-            }
-        }
-        statusMessage = when {
-            exported == 0 -> "Failed to export file(s)"
-            hasGalleryMedia -> "Saved $exported item(s) to Gallery"
-            else -> "Saved $exported file(s) to public Downloads"
-        }
+        if (entries.isEmpty()) return
+        pendingExportEntries = entries
     }
 
     private fun renameEntry(entry: VaultEntry, newName: String) {
@@ -732,6 +951,7 @@ private fun OmniVaultScreen(
     onDeleteFiles: (List<VaultEntry>) -> Unit,
     onNotifyStatus: (String) -> Unit,
     onRefreshVault: (File) -> Unit,
+    onLockNow: () -> Unit = {},
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -882,17 +1102,26 @@ private fun OmniVaultScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {
-                        Text(
-                            text = when {
-                                selectedPaths.isNotEmpty() -> "${selectedPaths.size} selected"
-                                !isAtRoot -> currentDir.name
-                                isPickerMode -> "Select from Private Vault"
-                                else -> "Private Vault"
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Column {
+                            Text(
+                                text = when {
+                                    selectedPaths.isNotEmpty() -> "${selectedPaths.size} selected"
+                                    !isAtRoot -> currentDir.name
+                                    isPickerMode -> "Select from Vault"
+                                    else -> "Private Vault"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (selectedPaths.isEmpty() && !isPickerMode) {
+                                Text(
+                                    text = "${vaultTotalFiles.size} files • ${PrivateVaultStorage.formatSize(totalBytes)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 },
                 actions = {
@@ -948,6 +1177,14 @@ private fun OmniVaultScreen(
                                 ),
                                 contentDescription = "Toggle Grid/List",
                             )
+                        }
+                        if (!isPickerMode) {
+                            IconButton(onClick = onLockNow) {
+                                Icon(
+                                    painter = painterResource(iconsR.drawable.mozac_ic_lock_24),
+                                    contentDescription = "Lock Vault",
+                                )
+                            }
                         }
                     }
                 },
@@ -1021,7 +1258,7 @@ private fun OmniVaultScreen(
                                     onSaveToGallery(selectedFilesOnly)
                                     selectedPaths = emptySet()
                                 }) {
-                                    Text("Save")
+                                    Text("To Phone")
                                 }
                             }
                             OutlinedButton(onClick = { deleteConfirmTargets = selectedEntries }) {
@@ -1094,51 +1331,7 @@ private fun OmniVaultScreen(
                 exit = shrinkVertically() + fadeOut(),
             ) {
                 Column {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        ),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                painter = painterResource(iconsR.drawable.mozac_ic_shield_checkmark_24),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(28.dp),
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Isolated Vault • In-App Gallery",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
-                                Text(
-                                    text = "${vaultTotalFiles.size} files • ${PrivateVaultStorage.formatSize(totalBytes)} • Hidden from Gallery",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                                )
-                            }
-                            if (!isPickerMode) {
-                                OutlinedButton(
-                                    onClick = { showImportDialog = true },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                ) {
-                                    Text("+ Add Files")
-                                }
-                            }
-                        }
-                    }
+                    // Summary moved cleanly into TopAppBar subtitle to keep Vault uncluttered.
 
                     Row(
                         modifier = Modifier
@@ -2779,10 +2972,27 @@ private fun VaultItemDropdown(
         }
         if (entry.isMedia) {
             DropdownMenuItem(
-                text = { Text("Open in In-App Gallery") },
+                text = { Text(if (entry.isVideo) "Play" else "View") },
                 onClick = {
                     onDismiss()
                     onOpenGallery()
+                },
+            )
+        } else if (entry.isBrowserPreviewable) {
+            DropdownMenuItem(
+                text = { Text("Open in Browser Tab") },
+                onClick = {
+                    onDismiss()
+                    onOpenInTab()
+                },
+            )
+        }
+        if (entry.isImage) {
+            DropdownMenuItem(
+                text = { Text("Crop & Rotate") },
+                onClick = {
+                    onDismiss()
+                    onCropImage()
                 },
             )
         }
@@ -2793,38 +3003,18 @@ private fun VaultItemDropdown(
                 onMoveToFolder()
             },
         )
-        if (entry.isImage) {
-            DropdownMenuItem(
-                text = { Text("Crop & Rotate") },
-                onClick = {
-                    onDismiss()
-                    onCropImage()
-                },
-            )
-        }
-        if (entry.isBrowserPreviewable) {
-            DropdownMenuItem(
-                text = { Text("Open in Browser Tab") },
-                onClick = {
-                    onDismiss()
-                    onOpenInTab()
-                },
-            )
-        }
         DropdownMenuItem(
-            text = { Text("Open with External App") },
-            onClick = {
-                onDismiss()
-                onOpenExternal()
-            },
-        )
-        DropdownMenuItem(
-            text = {
-                Text(if (entry.isMedia) "Save to Gallery" else "Export to Public Downloads")
-            },
+            text = { Text("Move to Device Storage") },
             onClick = {
                 onDismiss()
                 onSaveToGallery()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("Open With...") },
+            onClick = {
+                onDismiss()
+                onOpenExternal()
             },
         )
         DropdownMenuItem(
@@ -3329,5 +3519,108 @@ private fun detectCropHandle(
         allowEdges && abs(point.y - b) <= hitRadius && point.x in l..r -> CropDragHandle.BOTTOM
         point.x in l..r && point.y in t..b -> CropDragHandle.MOVE
         else -> CropDragHandle.NONE
+    }
+}
+
+
+private data class VaultTransferProgress(
+    val currentFileName: String,
+    val fileIndex: Int,
+    val fileCount: Int,
+    val bytesCopied: Long,
+    val totalBytes: Long,
+    val keepCopy: Boolean,
+)
+
+@Composable
+private fun VaultLockGateScreen(
+    canUseBiometric: Boolean,
+    onTryBiometric: () -> Unit,
+    onVerifyPin: (String) -> Boolean,
+    onCancel: () -> Unit,
+) {
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(canUseBiometric) {
+        if (canUseBiometric) onTryBiometric()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0E101A))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xFF181B2B),
+            contentColor = Color.White,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    painter = painterResource(iconsR.drawable.mozac_ic_lock_24),
+                    contentDescription = null,
+                    tint = Color(0xFFC4B5FD),
+                    modifier = Modifier.size(44.dp),
+                )
+                Text(
+                    text = "Private Vault Locked",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                )
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = {
+                        if (it.length <= 8 && it.all(Char::isDigit)) {
+                            pin = it
+                            error = null
+                        }
+                    },
+                    label = { Text("Enter PIN", color = Color.White.copy(alpha = 0.75f)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let {
+                    Text(
+                        text = it,
+                        color = Color(0xFFF87171),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Button(
+                    onClick = {
+                        if (!onVerifyPin(pin)) {
+                            error = "Incorrect PIN"
+                            pin = ""
+                        }
+                    },
+                    enabled = pin.length >= 4,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Unlock")
+                }
+                if (canUseBiometric) {
+                    OutlinedButton(
+                        onClick = onTryBiometric,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Unlock with Fingerprint", color = Color.White)
+                    }
+                }
+                TextButton(onClick = onCancel) {
+                    Text("Cancel", color = Color.White.copy(alpha = 0.75f))
+                }
+            }
+        }
     }
 }

@@ -288,6 +288,7 @@ class Core(
                     },
                 )
                 DevicePrivacyShield.applyAsync(it, context.components.settings.maskDeviceIdentity)
+                TorProxyController.applyAsync(context, it)
             }
     }
 

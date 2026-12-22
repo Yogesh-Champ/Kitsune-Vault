@@ -10,6 +10,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
@@ -222,10 +223,37 @@ object PrivateVaultStorage {
         }
     }
 
-    fun exportToGalleryOrDownloads(context: Context, file: File): Result<Uri> {
+    fun getDeviceFreeSpaceBytes(): Long {
+        return runCatching {
+            val stat = StatFs(Environment.getExternalStorageDirectory().path)
+            stat.availableBytes
+        }.getOrDefault(-1L)
+    }
+
+    fun exportToGalleryOrDownloads(context: Context, file: File): Result<Uri> =
+        moveToGalleryOrDownloads(context = context, file = file, keepCopy = true)
+
+    @Suppress("NestedBlockDepth", "ReturnCount")
+    fun moveToGalleryOrDownloads(
+        context: Context,
+        file: File,
+        keepCopy: Boolean = false,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+        shouldCancel: () -> Boolean = { false },
+    ): Result<Uri> {
         val appContext = context.applicationContext
         if (!isInsideVault(appContext, file) || !file.exists() || file.isDirectory) {
             return Result.failure(IOException("File not found in Private Vault"))
+        }
+
+        val totalBytes = file.length()
+        val freeBytes = getDeviceFreeSpaceBytes()
+        if (freeBytes in 1L until totalBytes) {
+            return Result.failure(
+                IOException(
+                    "Not enough free space (need ${formatSize(totalBytes)}, available ${formatSize(freeBytes)})",
+                ),
+            )
         }
 
         val mime = guessMimeType(file)
@@ -259,13 +287,33 @@ object PrivateVaultStorage {
                     ?: throw IOException("Failed to create MediaStore entry")
 
                 try {
+                    var copied = 0L
                     resolver.openOutputStream(itemUri)?.use { out ->
-                        file.inputStream().use { input -> input.copyTo(out) }
+                        BufferedOutputStream(out, 1024 * 1024).use { bufOut ->
+                            FileInputStream(file).use { input ->
+                                val buf = ByteArray(1024 * 1024)
+                                while (true) {
+                                    if (shouldCancel()) throw IOException("Transfer canceled")
+                                    val n = input.read(buf)
+                                    if (n == -1) break
+                                    bufOut.write(buf, 0, n)
+                                    copied += n
+                                    onProgress(copied, totalBytes)
+                                }
+                                bufOut.flush()
+                            }
+                        }
                     } ?: throw IOException("Failed to open destination stream")
 
+                    if (totalBytes > 0L && copied != totalBytes) {
+                        throw IOException("Incomplete transfer ($copied / $totalBytes bytes)")
+                    }
                     values.clear()
                     values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                     resolver.update(itemUri, values, null, null)
+                    if (!keepCopy) {
+                        file.delete()
+                    }
                     itemUri
                 } catch (t: Throwable) {
                     resolver.delete(itemUri, null, null)
@@ -286,8 +334,31 @@ object PrivateVaultStorage {
                 }
                 if (!baseDir.exists()) baseDir.mkdirs()
                 val target = allocateUniqueFile(baseDir, exportName)
-                file.inputStream().use { input ->
-                    FileOutputStream(target).use { out -> input.copyTo(out) }
+                var copied = 0L
+                try {
+                    BufferedOutputStream(FileOutputStream(target), 1024 * 1024).use { bufOut ->
+                        FileInputStream(file).use { input ->
+                            val buf = ByteArray(1024 * 1024)
+                            while (true) {
+                                if (shouldCancel()) throw IOException("Transfer canceled")
+                                val n = input.read(buf)
+                                if (n == -1) break
+                                bufOut.write(buf, 0, n)
+                                copied += n
+                                onProgress(copied, totalBytes)
+                            }
+                            bufOut.flush()
+                        }
+                    }
+                    if (totalBytes > 0L && copied != totalBytes) {
+                        throw IOException("Incomplete transfer ($copied / $totalBytes bytes)")
+                    }
+                } catch (t: Throwable) {
+                    target.delete()
+                    throw t
+                }
+                if (!keepCopy) {
+                    file.delete()
                 }
                 MediaScannerConnection.scanFile(
                     appContext,

@@ -181,14 +181,7 @@ internal fun Homepage(
                     .verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (state is HomepageState.Normal) {
-                BannerCardSection(
-                    shouldShowPrivacyNoticeBanner = state.shouldShowPrivacyNoticeBanner,
-                    nimbusMessage = state.nimbusMessage,
-                    privacyNoticeBannerInteractor = interactor,
-                    messageCardInteractor = interactor,
-                )
-            }
+            // Clean minimal homepage: upstream promo banners hidden.
 
             HomepageHeader(
                 browsingMode = state.browsingMode,
@@ -329,7 +322,7 @@ internal fun Homepage(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = horizontalMargin, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Surface(
@@ -340,7 +333,7 @@ internal fun Homepage(
                                     border = BorderStroke(1.dp, pillBorderColor),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Icon(
@@ -349,7 +342,7 @@ internal fun Homepage(
                                             modifier = Modifier.size(17.dp),
                                             tint = pillIconTint,
                                         )
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = "Add Shortcut",
                                             color = pillTextColor,
@@ -367,7 +360,7 @@ internal fun Homepage(
                                     border = BorderStroke(1.dp, pillBorderColor),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Icon(
@@ -376,9 +369,43 @@ internal fun Homepage(
                                             modifier = Modifier.size(17.dp),
                                             tint = pillIconTint,
                                         )
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = "Wallpaper",
+                                            color = pillTextColor,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = {
+                                        context.startActivity(
+                                            android.content.Intent(
+                                                context,
+                                                org.mozilla.fenix.vault.OmniVaultActivity::class.java,
+                                            ),
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = pillBackground,
+                                    contentColor = pillTextColor,
+                                    border = BorderStroke(1.dp, pillBorderColor),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = iconsR.drawable.mozac_ic_lock_24),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp),
+                                            tint = pillIconTint,
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Vault",
                                             color = pillTextColor,
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -426,25 +453,7 @@ internal fun Homepage(
                                 )
                             }
 
-                            if (showPrivacyReport) {
-                                TrackersBlockedCard(
-                                    trackersBlockedCount = trackersBlockedCount,
-                                    onPrivacyReportTapped = interactor::onPrivacyReportTapped,
-                                    onLongfoxEntryPointClicked = interactor::onLongfoxEntryPointClicked,
-                                    modifier = Modifier.padding(top = 16.dp),
-                                    longfoxEnabled = longfoxEnabled,
-                                    showLongfoxAnimation = showLongfoxAnimation,
-                                )
-                            }
-
-                            if (sportsWidgetState.isShown) {
-                                SportsWidget(
-                                    state = sportsWidgetState,
-                                    modifier = Modifier.padding(top = FirefoxTheme.layout.space.static500),
-                                )
-                            }
-
-                            MaybeAddSetupChecklist(setupChecklistState, interactor)
+                            // Clean Home: TrackersBlockedCard, SportsWidget, SetupChecklist hidden.
 
                             if (recentTabs != null) {
                                 RecentTabsSection(
@@ -498,11 +507,7 @@ internal fun Homepage(
                                 )
                             }
 
-                            CollectionsSection(
-                                collectionsState = collectionsState,
-                                interactor = interactor,
-                                onCollectionsMigrationCardAction = onCollectionsMigrationCardAction,
-                            )
+                            // Clean Home: Collections promos hidden.
 
                             Spacer(Modifier.height(bottomPadding.dp))
 

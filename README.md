@@ -57,6 +57,11 @@
 ### 7. Direct File Upload from Private Vault
 - When any website triggers `<input type="file">`, Kitsune Vault offers **Choose from Private Vault** alongside **Device Files / Camera**, sharing selected files directly via `FileProvider` without copying to public storage.
 
+### 8. Kitsune Vault Labs, Tor Mode & Vault Lock (`v2.0.0`)
+- **Centralized Control Panel (`Settings → Kitsune Vault Labs`):** Manage **Tor Mode (Orbot SOCKS5 `127.0.0.1:9050`)**, **Vault Lock (salted SHA-256 PIN + Fingerprint)**, **Device Privacy Shield**, **Auto-Hide Toolbar**, and **Vault/Cache Storage** in one clean screen.
+- **Fast Move to Device Storage:** Stream large files (e.g. 12 GB) out of Private Vault to Gallery/Downloads with a free-space check, live progress bar, Cancel button, and automatic removal of the Vault copy once verified.
+- **Leaner Footprint:** English-only resource packaging (`localeFilters`) shrinks APK sizes by ~18–19 MB (`114M` `arm64-v8a`, `110M` `armeabi-v7a`, `280M` `universal`).
+
 ---
 
 ## Installation
@@ -111,6 +116,9 @@ The output APK will be generated under `gradle/build/app/outputs/apk/forkRelease
 | `android-components/.../DefaultDownloadFileWriter.kt` | `512 KB` buffered stream writing directly to private Vault storage |
 | `android-components/.../FilePicker.kt` | Adds **Choose from Private Vault** to `<input type="file">` prompts |
 | `app/src/main/assets/extensions/kitsune-media-fit/` | Built-in WebExtension restoring full video player sizing & controls on standalone media & cramped chat/web video previews |
+| `app/.../settings/KitsuneVaultLabsFragment.kt` | Centralized Labs screen for Tor Mode, Vault Lock/PIN, Privacy Shield & storage cleanup |
+| `app/.../components/TorProxyController.kt` | Lightweight Orbot/Tor SOCKS5 (`127.0.0.1:9050`) proxy controller with remote DNS & WebRTC leak blocking |
+| `app/.../vault/VaultLockManager.kt` | Salted SHA-256 PIN & Android Biometric lock manager for Private Vault |
 | `app/.../vault/OmniVaultActivity.kt` | Jetpack Compose Vault Space, nested folders & move picker, auto-hide header/search, in-app photo/video Gallery (`VaultMediaViewer`), and Crop & Rotate editor (`VaultImageCropScreen`) |
 | `app/.../components/DevicePrivacyShield.kt` | Anti-fingerprinting, phone/GPU/timezone/sensor masking, and WebRTC local IP leak protection |
 | `app/.../settings/TrackingProtectionFragment.kt` | **Hide phone model & fingerprint** live toggle in Enhanced Tracking Protection |
