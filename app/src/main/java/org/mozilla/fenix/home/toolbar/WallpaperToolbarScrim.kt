@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import mozilla.components.support.utils.ColorUtils
+import org.mozilla.fenix.home.ui.LocalHasCustomWallpaper
 import org.mozilla.fenix.wallpapers.WallpaperTheme
 
 private const val SCRIM_MAX_ALPHA = 0.5f
@@ -40,7 +41,10 @@ internal fun WallpaperToolbarScrim(
     topContentHeight: Int,
     bottomContentHeight: Int,
 ) {
-    val scrimColor = if (ColorUtils.isDark(WallpaperTheme.onWallpaper.toArgb())) Color.White else Color.Black
+    val hasCustomWp = LocalHasCustomWallpaper.current
+    val scrimColor = if (hasCustomWp || !ColorUtils.isDark(WallpaperTheme.onWallpaper.toArgb())) Color.Black else Color.White
+    val maxAlpha = if (hasCustomWp) 0.72f else SCRIM_MAX_ALPHA
+    val midAlpha = if (hasCustomWp) 0.44f else SCRIM_MID_ALPHA
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val density = LocalDensity.current
     val topScrimHeight = (insets.getTop(density) + topContentHeight).toFloat()
@@ -51,8 +55,8 @@ internal fun WallpaperToolbarScrim(
             Modifier.fillMaxSize().drawWithCache {
                 fun scrimBrush(startY: Float, endY: Float) =
                     Brush.verticalGradient(
-                        0f to scrimColor.copy(alpha = SCRIM_MAX_ALPHA),
-                        SCRIM_MID_STOP to scrimColor.copy(alpha = SCRIM_MID_ALPHA),
+                        0f to scrimColor.copy(alpha = maxAlpha),
+                        SCRIM_MID_STOP to scrimColor.copy(alpha = midAlpha),
                         1f to Color.Transparent,
                         startY = startY,
                         endY = endY,

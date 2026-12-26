@@ -36,6 +36,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import org.mozilla.fenix.home.ui.LocalHasCustomWallpaper
+import mozilla.components.support.utils.HiddenSpaceStorage
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -717,22 +721,46 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
 
                 val isPrivateMode = appState.value.mode.isPrivate
                 val currentWallpaper = appState.value.wallpaperState.currentWallpaper
-                val showToolbarScrim = shouldShowToolbarScrim(appState.value)
+                val customWallpaperVer by HiddenSpaceStorage.normalWallpaperVersionFlow.collectAsState()
+                val hasCustomWallpaper by produceState(initialValue = false, customWallpaperVer, isPrivateMode) {
+                    value = if (!isPrivateMode) {
+                        withContext(IO) {
+                            HiddenSpaceStorage.hasCustomWallpaper(requireContext(), isHidden = false)
+                        }
+                    } else {
+                        false
+                    }
+                }
+                val effectiveWallpaperState = remember(appState.value.wallpaperState, hasCustomWallpaper, isPrivateMode) {
+                    if (hasCustomWallpaper && !isPrivateMode) {
+                        val base = appState.value.wallpaperState
+                        base.copy(
+                            currentWallpaper = base.currentWallpaper.copy(textColor = 0xFFFFFFFFL),
+                        )
+                    } else {
+                        appState.value.wallpaperState
+                    }
+                }
+                val showToolbarScrim = shouldShowToolbarScrim(appState.value) || (hasCustomWallpaper && !isPrivateMode)
                 var topBarHeight by remember { mutableIntStateOf(0) }
                 var bottomBarHeight by remember { mutableIntStateOf(0) }
                 val fadeContentEdges = isOverUniversalEdgeToEdgeWallpaper(appState.value)
                 val searchBackgroundColor = toolbarView.searchBackgroundColor()
 
-                LaunchedEffect(currentWallpaper.name, isPrivateMode, searchBackgroundColor) {
+                LaunchedEffect(currentWallpaper.name, isPrivateMode, searchBackgroundColor, hasCustomWallpaper) {
                     applyWallpaperSystemBarsTheme(
                         activity = activity as HomeActivity,
                         settings = settings,
                         isPrivateMode = isPrivateMode,
                         searchBackgroundColor = searchBackgroundColor,
+                        hasCustomWallpaper = hasCustomWallpaper,
                     )
                 }
 
-                CompositionLocalProvider(LocalWallpaperState provides appState.value.wallpaperState) {
+                CompositionLocalProvider(
+                    LocalWallpaperState provides effectiveWallpaperState,
+                    LocalHasCustomWallpaper provides (hasCustomWallpaper && !isPrivateMode),
+                ) {
                     // The wallpaper stays edge-to-edge and only the Scaffold content is inset (below).
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (!isPrivateMode) {
@@ -952,10 +980,16 @@ class HomeFragment : Fragment(), UserInteractionHandler, OnLongPressedListener {
         settings: Settings,
         isPrivateMode: Boolean,
         searchBackgroundColor: Color?,
+        hasCustomWallpaper: Boolean = false,
     ) {
         val wallpaperTextColor = settings.currentWallpaperTextColor
         val windowInsetsController = activity.window.createWindowInsetsController()
-        if (isPrivateMode || wallpaperTextColor == 0L) {
+        if (hasCustomWallpaper && !isPrivateMode) {
+            windowInsetsController.apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
+        } else if (isPrivateMode || wallpaperTextColor == 0L) {
             activity.themeManager.applyStatusBarTheme(activity)
         } else {
             val isLightAppearance = isDark(wallpaperTextColor.toInt())

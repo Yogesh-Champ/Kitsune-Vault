@@ -748,7 +748,7 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
     private class SettingsGroupCardDecoration(context: android.content.Context) : RecyclerView.ItemDecoration() {
         private val density = context.resources.displayMetrics.density
         private val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        private val horizInset = 12f * density
+        private val horizInset = 8f * density
         private val radius = 18f * density
         private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (isDark) 0xFF211E2D.toInt() else 0xFFF3EFFA.toInt()

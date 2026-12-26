@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.0.5 — Custom Wallpaper Toolbar Tabs & Menu Visibility Fix
+- **Fixed invisible Tabs counter & 3-dot Menu on custom wallpapers (`HomeFragment`, `WallpaperToolbarScrim`):**
+  - Provided `textColor = 0xFFFFFFFFL` in `LocalWallpaperState` when a custom gallery wallpaper is active so `HomeToolbarComposable`, `BrowserSimpleToolbar`, and `WallpaperToolbarScrim` all render crisp white **Tabs** counter, **3-dot Menu**, and status/navigation bar icons over a rich dark scrim.
+  - Enabled `WallpaperToolbarScrim` whenever a custom wallpaper is active (`0.72` max / `0.44` mid alpha).
+- **Settings card polish (`SettingsFragment`):** Slightly widened rounded group cards (`8dp` outer inset) for cleaner icon breathing room.
+
 ## v2.0.4 — Home Wallpaper Shadows & Modern Card-Grouped Settings
 - **Home Screen Custom Wallpaper Contrast (`WallpaperBackground`, `Homepage`, `HomepageHeader`, `WordmarkAndLogo`, `TopSites`, `AddShortcutItem`):**
   - Strengthened vertical gradient scrim over custom gallery wallpapers.
