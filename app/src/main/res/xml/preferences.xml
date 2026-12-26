@@ -171,7 +171,8 @@
 
         <androidx.preference.Preference
             android:key="@string/pref_key_doh_settings"
-            app:iconSpaceReserved="false"
+            android:icon="@drawable/mozac_ic_globe_24"
+            app:iconSpaceReserved="true"
             app:isPreferenceVisible="false"
             android:title="@string/preference_doh_title" />
 

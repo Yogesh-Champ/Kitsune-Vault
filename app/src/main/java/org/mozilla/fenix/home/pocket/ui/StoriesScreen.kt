@@ -67,6 +67,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import mozilla.components.compose.base.annotation.FlexibleWindowLightDarkPreview
 import mozilla.components.compose.base.button.IconButton
@@ -116,6 +117,7 @@ fun StoriesScreen(
     var customItems by remember { mutableStateOf<List<CustomNewsArticle>>(emptyList()) }
 
     var isLoading by remember { mutableStateOf(false) }
+    var loadJob by remember { mutableStateOf<Job?>(null) }
     var showAddSourceDialog by remember { mutableStateOf(false) }
     var showManageSourcesDialog by remember { mutableStateOf(false) }
 
@@ -125,23 +127,33 @@ fun StoriesScreen(
         genre: String = selectedGenre,
         sourceId: String? = selectedSourceId,
     ) {
-        scope.launch {
-            isLoading = true
-            when (tab) {
-                NewsHubTab.ANIME -> {
-                    animeItems = AnimeNewsRepository.loadNews(context, forceRefresh = force)
+        loadJob?.cancel()
+        isLoading = true
+        loadJob = scope.launch {
+            try {
+                when (tab) {
+                    NewsHubTab.ANIME -> {
+                        val res = AnimeNewsRepository.loadNews(context, forceRefresh = force)
+                        if (selectedTab == tab) animeItems = res
+                    }
+                    NewsHubTab.MANGA -> {
+                        val res = AnimeNewsRepository.loadMangaNews(context, forceRefresh = force)
+                        if (selectedTab == tab) mangaItems = res
+                    }
+                    NewsHubTab.UPCOMING -> {
+                        val res = AnimeNewsRepository.loadUpcomingAnime(context, genre, forceRefresh = force)
+                        if (selectedTab == tab && selectedGenre == genre) upcomingItems = res
+                    }
+                    NewsHubTab.CUSTOM -> {
+                        val res = AnimeNewsRepository.loadCustomNews(context, sourceId, forceRefresh = force)
+                        if (selectedTab == tab && selectedSourceId == sourceId) customItems = res
+                    }
                 }
-                NewsHubTab.MANGA -> {
-                    mangaItems = AnimeNewsRepository.loadMangaNews(context, forceRefresh = force)
-                }
-                NewsHubTab.UPCOMING -> {
-                    upcomingItems = AnimeNewsRepository.loadUpcomingAnime(context, genre, forceRefresh = force)
-                }
-                NewsHubTab.CUSTOM -> {
-                    customItems = AnimeNewsRepository.loadCustomNews(context, sourceId, forceRefresh = force)
+            } finally {
+                if (selectedTab == tab && selectedGenre == genre && selectedSourceId == sourceId) {
+                    isLoading = false
                 }
             }
-            isLoading = false
         }
     }
 

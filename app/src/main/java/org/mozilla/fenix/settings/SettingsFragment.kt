@@ -748,7 +748,7 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
     private class SettingsGroupCardDecoration(context: android.content.Context) : RecyclerView.ItemDecoration() {
         private val density = context.resources.displayMetrics.density
         private val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        private val horizInset = 8f * density
+        private val horizInset = 10f * density
         private val radius = 18f * density
         private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (isDark) 0xFF211E2D.toInt() else 0xFFF3EFFA.toInt()
@@ -764,6 +764,7 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
         }
         private val rect = RectF()
 
+        @android.annotation.SuppressLint("RestrictedApi")
         override fun onDraw(c: Canvas, parent: RecyclerView, state: RecyclerView.State) {
             val childCount = parent.childCount
             if (childCount == 0) return
@@ -787,9 +788,15 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment 
                 itemYs.clear()
             }
 
+            val prefAdapter = parent.adapter as? androidx.preference.PreferenceGroupAdapter
             for (i in 0 until childCount) {
                 val child = parent.getChildAt(i)
-                val isCategoryHeader = child is android.widget.TextView && child.id == android.R.id.title
+                val pos = parent.getChildAdapterPosition(child)
+                val isCategoryHeader = if (prefAdapter != null && pos != RecyclerView.NO_POSITION) {
+                    prefAdapter.getItem(pos) is PreferenceCategory
+                } else {
+                    child.tag == "kitsune_category_header"
+                }
                 if (isCategoryHeader) {
                     flushGroup()
                 } else if (child.height > 0) {

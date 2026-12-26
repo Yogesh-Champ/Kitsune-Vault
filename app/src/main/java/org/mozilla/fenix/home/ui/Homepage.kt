@@ -367,40 +367,6 @@ internal fun Homepage(
 
                                 Surface(
                                     onClick = {
-                                        context.startActivity(
-                                            android.content.Intent(
-                                                context,
-                                                org.mozilla.fenix.vault.OmniVaultActivity::class.java,
-                                            ),
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(24.dp),
-                                    color = pillBackground,
-                                    contentColor = pillTextColor,
-                                    border = BorderStroke(1.dp, pillBorderColor),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(id = iconsR.drawable.mozac_ic_lock_24),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(17.dp),
-                                            tint = pillIconTint,
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Vault",
-                                            color = pillTextColor,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = {
                                         val intent = android.content.Intent(
                                             android.content.Intent.ACTION_VIEW,
                                             "https://github.com/Yogesh-Champ/Kitsune-Vault/releases".toUri(),

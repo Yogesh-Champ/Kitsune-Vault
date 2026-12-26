@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.6 — Hidden Vault Pill Removal, News Race Fix & Settings Card Fix
+- **Discreet Home (`Homepage.kt`):** Removed the **`Vault`** pill from the Normal Home screen (keeps sleek centered **`Wallpaper` | `Updates`** pills — Private Vault stays discreet inside Settings → `Kitsune Vault`).
+- **News Hub race condition fix (`StoriesScreen.kt`):** Cancelled previous feed/genre requests on switch and guarded state writes so fast genre changes (e.g. `All → Action`) never display stale items or leave `Refresh` stuck.
+- **Settings card polish (`SettingsFragment.kt`, `preference_category_kitsune.xml`, `preferences.xml`):**
+  - Fixed `SettingsGroupCardDecoration` using `PreferenceGroupAdapter.getItem(pos) is PreferenceCategory` so each Settings section now renders in its own clean rounded `18dp` card below its header.
+  - Added missing icon on **`DNS over HTTPS`** so every row aligns cleanly.
+
 ## v2.0.5 — Custom Wallpaper Toolbar Tabs & Menu Visibility Fix
 - **Fixed invisible Tabs counter & 3-dot Menu on custom wallpapers (`HomeFragment`, `WallpaperToolbarScrim`):**
   - Provided `textColor = 0xFFFFFFFFL` in `LocalWallpaperState` when a custom gallery wallpaper is active so `HomeToolbarComposable`, `BrowserSimpleToolbar`, and `WallpaperToolbarScrim` all render crisp white **Tabs** counter, **3-dot Menu**, and status/navigation bar icons over a rich dark scrim.
