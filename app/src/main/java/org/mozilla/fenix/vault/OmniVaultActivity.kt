@@ -174,8 +174,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import mozilla.components.browser.state.state.content.DownloadState
 import mozilla.components.support.utils.PrivateVaultStorage
 import mozilla.components.ui.icons.R as iconsR
+import org.mozilla.fenix.ext.components
 import org.mozilla.fenix.theme.FirefoxTheme
 
 enum class VaultCategory(val label: String) {
@@ -194,6 +196,7 @@ data class VaultEntry(
     val mimeType: String,
     val isDirectory: Boolean = file.isDirectory,
     val childCount: Int = 0,
+    val locationLabel: String? = null,
 ) {
     val isImage: Boolean get() = !isDirectory && mimeType.startsWith("image/")
     val isVideo: Boolean get() = !isDirectory && mimeType.startsWith("video/")
@@ -657,6 +660,11 @@ class OmniVaultActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshSignal++
+    }
+
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations && !suppressNextAutoLock && transferState == null) {
@@ -905,16 +913,28 @@ class OmniVaultActivity : FragmentActivity() {
     }
 
     private fun deleteEntries(entries: List<VaultEntry>) {
-        var count = 0
-        entries.forEach { entry ->
-            if (PrivateVaultStorage.deleteVaultFile(this, entry.file)) {
-                VaultThumbCache.invalidate(entry.file)
-                count++
+        val root = PrivateVaultStorage.getVaultDir(this)
+        val bin = VaultRecycleBin(root, File(filesDir, "vault_recycle_bin"))
+        val active = components.core.store.state.downloads.values
+            .filter { it.status in setOf(DownloadState.Status.INITIATED, DownloadState.Status.DOWNLOADING, DownloadState.Status.PAUSED) }
+            .map { it.filePath }
+        lifecycleScope.launch {
+            val moved = withContext(Dispatchers.IO) {
+                entries.filter { entry ->
+                    // Do not move files or folders that contain an active download.
+                    active.none { path ->
+                        path == entry.file.absolutePath ||
+                            (entry.isDirectory && path.startsWith(entry.file.absolutePath + File.separator))
+                    } && bin.trash(entry.file).isSuccess
+                }
             }
-        }
-        refreshSignal++
-        if (count > 0) {
-            statusMessage = "Deleted $count item(s) from Private Vault"
+            moved.forEach { VaultThumbCache.invalidate(it.file) }
+            refreshSignal++
+            statusMessage = if (moved.size == entries.size) {
+                "Moved ${moved.size} item(s) to Recycle bin"
+            } else {
+                "Moved ${moved.size} of ${entries.size} item(s). Active or unavailable files were left in place."
+            }
         }
     }
 
@@ -979,22 +999,64 @@ private fun OmniVaultScreen(
         )
     }
     var cropTarget by remember { mutableStateOf<VaultEntry?>(null) }
+    var vaultTool by remember { mutableStateOf<VaultTool?>(null) }
+    var smartView by remember { mutableStateOf<VaultSmartView?>(null) }
+    val recycleBin = remember(rootDir) { VaultRecycleBin(rootDir, File(context.filesDir, "vault_recycle_bin")) }
 
     val isAtRoot = remember(currentDir, rootDir) {
         currentDir.canonicalPath == rootDir.canonicalPath
     }
 
-    BackHandler(enabled = !isAtRoot && activeViewerPath == null && cropTarget == null) {
+    BackHandler(enabled = (!isAtRoot || smartView != null) && activeViewerPath == null && cropTarget == null) {
         selectedPaths = emptySet()
         searchVisible = false
         searchQuery = ""
         headerExpanded = true
-        currentDir = currentDir.parentFile ?: rootDir
+        if (smartView != null) {
+            smartView = null
+            currentDir = rootDir
+            selectedCategory = VaultCategory.ALL
+        } else {
+            currentDir = currentDir.parentFile ?: rootDir
+        }
     }
 
-    val dirItems = remember(currentDir, refreshTrigger, showAllInPicker, isPickerMode) {
+    val vaultTotalFiles = remember(refreshTrigger, showAllInPicker, isPickerMode) {
         val filter = if (isPickerMode && !showAllInPicker) mimeFilter else null
-        PrivateVaultStorage.listDirectoryItems(context, currentDir, filter).map { f ->
+        PrivateVaultStorage.listVaultFiles(context, filter)
+    }
+    // Use only existing download metadata. Never create new website history for imported files
+    // or private sessions; an unrecorded source appears as Unknown source.
+    val downloadSnapshot = remember(refreshTrigger, vaultTool, smartView) {
+        context.components.core.store.state.downloads.values.toList()
+    }
+    val activePaths = remember(downloadSnapshot) {
+        downloadSnapshot.filter { it.status != DownloadState.Status.COMPLETED }.map { it.filePath }.toSet()
+    }
+    val organizationFiles = remember(vaultTotalFiles, activePaths) {
+        vaultTotalFiles.filterNot { it.absolutePath in activePaths }
+    }
+    val sourceByPath = remember(downloadSnapshot) {
+        downloadSnapshot.filter { it.status == DownloadState.Status.COMPLETED }
+            .sortedBy { it.createdTime }
+            .mapNotNull { download ->
+                val source = VaultOrganization.website(download.referrerUrl) ?: VaultOrganization.website(download.url)
+                source?.let { download.filePath to it }
+            }.toMap()
+    }
+
+    val dirItems = remember(currentDir, refreshTrigger, showAllInPicker, isPickerMode, smartView, organizationFiles, sourceByPath) {
+        val filter = if (isPickerMode && !showAllInPicker) mimeFilter else null
+        val view = smartView
+        val visibleFiles = when {
+            view == null -> PrivateVaultStorage.listDirectoryItems(context, currentDir, filter)
+            view.key == "duplicates" -> organizationFiles.filter { it.absolutePath in view.duplicatePaths }
+            view.key.startsWith("type:") -> organizationFiles.filter {
+                VaultOrganization.fileType(PrivateVaultStorage.guessMimeType(it)) == view.label
+            }
+            else -> organizationFiles.filter { (sourceByPath[it.absolutePath] ?: "Unknown source") == view.label }
+        }
+        visibleFiles.map { f ->
             val isDir = f.isDirectory
             val count = if (isDir) {
                 f.listFiles()?.count { child -> !child.name.startsWith(".") && !child.name.endsWith(".part") } ?: 0
@@ -1009,13 +1071,10 @@ private fun OmniVaultScreen(
                 mimeType = PrivateVaultStorage.guessMimeType(f),
                 isDirectory = isDir,
                 childCount = count,
+                locationLabel = if (view != null) f.parentFile?.relativeTo(rootDir)?.path
+                    ?.takeIf { it.isNotBlank() && it != "." } ?: "Vault" else null,
             )
         }
-    }
-
-    val vaultTotalFiles = remember(refreshTrigger, showAllInPicker, isPickerMode) {
-        val filter = if (isPickerMode && !showAllInPicker) mimeFilter else null
-        PrivateVaultStorage.listVaultFiles(context, filter)
     }
 
     val totalBytes = remember(vaultTotalFiles) { vaultTotalFiles.sumOf { it.length() } }
@@ -1078,6 +1137,13 @@ private fun OmniVaultScreen(
                     IconButton(onClick = {
                         when {
                             selectedPaths.isNotEmpty() && !isPickerMode -> selectedPaths = emptySet()
+                            smartView != null -> {
+                                smartView = null
+                                currentDir = rootDir
+                                searchVisible = false
+                                searchQuery = ""
+                                selectedCategory = VaultCategory.ALL
+                            }
                             !isAtRoot -> {
                                 searchVisible = false
                                 searchQuery = ""
@@ -1106,6 +1172,7 @@ private fun OmniVaultScreen(
                             Text(
                                 text = when {
                                     selectedPaths.isNotEmpty() -> "${selectedPaths.size} selected"
+                                    smartView != null -> smartView?.label.orEmpty()
                                     !isAtRoot -> currentDir.name
                                     isPickerMode -> "Select from Vault"
                                     else -> "Private Vault"
@@ -1116,7 +1183,8 @@ private fun OmniVaultScreen(
                             )
                             if (selectedPaths.isEmpty() && !isPickerMode) {
                                 Text(
-                                    text = "${vaultTotalFiles.size} files • ${PrivateVaultStorage.formatSize(totalBytes)}",
+                                    text = if (smartView != null) "${dirItems.size} files • Smart view"
+                                    else "${vaultTotalFiles.size} files • ${PrivateVaultStorage.formatSize(totalBytes)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1152,7 +1220,7 @@ private fun OmniVaultScreen(
                             )
                         }
                     } else {
-                        if (!isPickerMode) {
+                        if (!isPickerMode && smartView == null) {
                             IconButton(onClick = { showCreateFolderDialog = true }) {
                                 Icon(
                                     painter = painterResource(iconsR.drawable.mozac_ic_folder_24),
@@ -1191,7 +1259,7 @@ private fun OmniVaultScreen(
             )
         },
         floatingActionButton = {
-            if (!isPickerMode && selectedPaths.isEmpty() && activeViewerPath == null && cropTarget == null) {
+            if (!isPickerMode && smartView == null && selectedPaths.isEmpty() && activeViewerPath == null && cropTarget == null) {
                 FloatingActionButton(onClick = { showImportDialog = true }) {
                     Icon(
                         painter = painterResource(iconsR.drawable.mozac_ic_plus_24),
@@ -1331,7 +1399,24 @@ private fun OmniVaultScreen(
                 exit = shrinkVertically() + fadeOut(),
             ) {
                 Column {
-                    // Summary moved cleanly into TopAppBar subtitle to keep Vault uncluttered.
+                    // Organization views do not modify folder structure or download locations.
+                    if (!isPickerMode && isAtRoot && smartView == null && selectedPaths.isEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TextButton(onClick = {
+                                onRefreshVault(rootDir)
+                                vaultTool = VaultTool.SMART_FOLDERS
+                            }) { Text("Smart folders") }
+                            TextButton(onClick = {
+                                onRefreshVault(rootDir)
+                                vaultTool = VaultTool.DUPLICATES
+                            }) { Text("Duplicates") }
+                            TextButton(onClick = { vaultTool = VaultTool.RECYCLE_BIN }) { Text("Recycle bin") }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier
@@ -1367,12 +1452,15 @@ private fun OmniVaultScreen(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = if (isAtRoot) "Private Vault is empty" else "\"${currentDir.name}\" is empty",
+                            text = if (smartView != null) "No matching files"
+                            else if (isAtRoot) "Private Vault is empty" else "\"${currentDir.name}\" is empty",
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (isAtRoot) {
+                            text = if (smartView != null) {
+                                "Files appear here automatically when they match this smart folder."
+                            } else if (isAtRoot) {
                                 "Downloads from Kitsune Vault save here automatically, or tap + Add Files to copy/move photos, videos, or files from your phone."
                             } else {
                                 "Move already-saved files from your Vault into this folder or add new files from your phone."
@@ -1514,6 +1602,28 @@ private fun OmniVaultScreen(
                 }
             }
         }
+    }
+
+    vaultTool?.let { tool ->
+        VaultToolsDialog(
+            tool = tool,
+            files = organizationFiles,
+            sourceByPath = sourceByPath,
+            bin = recycleBin,
+            onSelect = { view ->
+                smartView = view
+                vaultTool = null
+                currentDir = rootDir
+                selectedPaths = emptySet()
+                selectedCategory = VaultCategory.ALL
+                searchVisible = false
+                searchQuery = ""
+                headerExpanded = true
+            },
+            onChanged = onRefreshVault,
+            onStatus = onNotifyStatus,
+            onDismiss = { vaultTool = null },
+        )
     }
 
     // Full-screen Built-in Gallery Viewer for Images and Videos
@@ -1893,9 +2003,9 @@ private fun OmniVaultScreen(
     deleteConfirmTargets?.let { targets ->
         AlertDialog(
             onDismissRequest = { deleteConfirmTargets = null },
-            title = { Text("Delete from Private Vault?") },
+            title = { Text("Move to Recycle bin?") },
             text = {
-                Text("Permanently remove ${targets.size} file(s) from internal vault storage?")
+                Text("Move ${targets.size} item(s) to the private Recycle bin? You can restore them later.")
             },
             confirmButton = {
                 TextButton(
@@ -1911,7 +2021,7 @@ private fun OmniVaultScreen(
                         onDeleteFiles(targets)
                     },
                 ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text("Move to bin")
                 }
             },
             dismissButton = {
@@ -2780,6 +2890,15 @@ private fun VaultGridCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    entry.locationLabel?.let { location ->
+                        Text(
+                            text = location,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 if (!isPickerMode) {
                     Box {
@@ -2891,6 +3010,15 @@ private fun VaultListRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                entry.locationLabel?.let { location ->
+                    Text(
+                        text = location,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (!isPickerMode) {
                 Box {
